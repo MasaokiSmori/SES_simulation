@@ -1,0 +1,12 @@
+[
+  {"id": "fast_coder", "name": "高速実装", "progress_multiplier": 1.2, "quality_delta": -1, "debt_delta": 1},
+  {"id": "perfectionist", "name": "完璧主義", "progress_multiplier": 0.9, "quality_delta": 2, "debt_delta": -1},
+  {"id": "firefighter", "name": "火消し屋", "progress_multiplier_at_risk": 1.25},
+  {"id": "mentor", "name": "メンター", "team_experience_bonus": 2},
+  {"id": "lone_wolf", "name": "一匹狼", "solo_progress_multiplier": 1.15},
+  {"id": "new_tech", "name": "新技術好き", "tag_progress_multiplier": 1.15},
+  {"id": "legacy_expert", "name": "レガシー職人", "maintenance_multiplier": 1.15},
+  {"id": "mood_maker", "name": "ムードメーカー", "team_fatigue_delta": -2},
+  {"id": "overtime_resistant", "name": "残業耐性", "overtime_fatigue_multiplier": 0.7},
+  {"id": "job_hopper", "name": "転職志向", "quit_chance_delta": 0.04}
+]

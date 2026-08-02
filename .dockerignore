@@ -1,0 +1,7 @@
+.git
+web/node_modules
+web/dist
+.godot
+user-data
+*.tmp
+*.zip

@@ -1,0 +1,15 @@
+services:
+  validate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    target: build
+    command: ["npm", "run", "build"]
+
+  preview:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: preview
+    ports:
+      - "8080:80"
