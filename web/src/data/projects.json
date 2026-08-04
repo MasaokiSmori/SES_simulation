@@ -1,0 +1,522 @@
+[
+  {
+    "id": "clinic_website",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "歯科医院のホームページ制作",
+    "category": "Web制作",
+    "reward": 1200000,
+    "upfrontPayment": 480000,
+    "requiredWork": 90,
+    "deadlineWeeks": 7,
+    "recommendedPeople": 1,
+    "requiredSkills": {
+      "web": 35,
+      "mobile": 0,
+      "infrastructure": 5
+    },
+    "qualityRequirement": 45,
+    "reputationReward": 2,
+    "penalty": 200000
+  },
+  {
+    "id": "landing_page_renewal",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "地域店舗のサイトリニューアル",
+    "category": "Web制作",
+    "reward": 1800000,
+    "upfrontPayment": 720000,
+    "requiredWork": 120,
+    "deadlineWeeks": 8,
+    "recommendedPeople": 1,
+    "requiredSkills": {
+      "web": 45,
+      "mobile": 0,
+      "infrastructure": 10
+    },
+    "qualityRequirement": 50,
+    "reputationReward": 3,
+    "penalty": 300000
+  },
+  {
+    "id": "restaurant_booking",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "飲食チェーンの予約システム",
+    "category": "業務システム",
+    "reward": 2600000,
+    "upfrontPayment": 1040000,
+    "requiredWork": 180,
+    "deadlineWeeks": 10,
+    "recommendedPeople": 1,
+    "requiredSkills": {
+      "web": 55,
+      "mobile": 20,
+      "infrastructure": 15
+    },
+    "qualityRequirement": 55,
+    "reputationReward": 4,
+    "penalty": 480000
+  },
+  {
+    "id": "npo_donation_site",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "NPOの寄付サイト構築",
+    "category": "Web制作",
+    "reward": 3100000,
+    "upfrontPayment": 1240000,
+    "requiredWork": 220,
+    "deadlineWeeks": 11,
+    "recommendedPeople": 1,
+    "requiredSkills": {
+      "web": 60,
+      "mobile": 15,
+      "infrastructure": 20
+    },
+    "qualityRequirement": 58,
+    "reputationReward": 5,
+    "penalty": 620000
+  },
+  {
+    "id": "internal_workflow",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "物流会社の業務システム",
+    "category": "業務システム",
+    "reward": 4200000,
+    "upfrontPayment": 1680000,
+    "requiredWork": 320,
+    "deadlineWeeks": 14,
+    "recommendedPeople": 2,
+    "requiredSkills": {
+      "web": 60,
+      "mobile": 0,
+      "infrastructure": 35
+    },
+    "qualityRequirement": 65,
+    "reputationReward": 6,
+    "penalty": 900000
+  },
+  {
+    "id": "cloud_migration",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "老舗企業のクラウド移行",
+    "category": "インフラ移行",
+    "reward": 5600000,
+    "upfrontPayment": 2240000,
+    "requiredWork": 420,
+    "deadlineWeeks": 16,
+    "recommendedPeople": 2,
+    "requiredSkills": {
+      "web": 20,
+      "mobile": 0,
+      "infrastructure": 75
+    },
+    "qualityRequirement": 70,
+    "reputationReward": 8,
+    "penalty": 1200000
+  },
+  {
+    "id": "ec_rebuild",
+    "minCompanyLevel": 1,
+    "minReputation": 0,
+    "name": "地域スーパーECサイト開発",
+    "category": "ECサイト",
+    "reward": 8000000,
+    "upfrontPayment": 3200000,
+    "requiredWork": 500,
+    "deadlineWeeks": 16,
+    "recommendedPeople": 3,
+    "requiredSkills": {
+      "web": 60,
+      "mobile": 0,
+      "infrastructure": 30
+    },
+    "qualityRequirement": 60,
+    "reputationReward": 8,
+    "penalty": 1500000
+  },
+  {
+    "id": "school_mobile_app",
+    "minCompanyLevel": 2,
+    "minReputation": 0,
+    "name": "学習塾向けモバイルアプリ",
+    "category": "モバイル",
+    "reward": 6800000,
+    "upfrontPayment": 2720000,
+    "requiredWork": 400,
+    "deadlineWeeks": 14,
+    "recommendedPeople": 2,
+    "requiredSkills": {
+      "web": 30,
+      "mobile": 70,
+      "infrastructure": 15
+    },
+    "qualityRequirement": 65,
+    "reputationReward": 7,
+    "penalty": 1400000
+  },
+  {
+    "id": "hr_saas_customize",
+    "minCompanyLevel": 2,
+    "minReputation": 0,
+    "name": "人事SaaSの導入カスタマイズ",
+    "category": "業務システム",
+    "reward": 7200000,
+    "upfrontPayment": 2880000,
+    "requiredWork": 440,
+    "deadlineWeeks": 15,
+    "recommendedPeople": 3,
+    "requiredSkills": {
+      "web": 65,
+      "mobile": 0,
+      "infrastructure": 25
+    },
+    "qualityRequirement": 68,
+    "reputationReward": 7,
+    "penalty": 1500000
+  },
+  {
+    "id": "real_estate_crm",
+    "minCompanyLevel": 2,
+    "minReputation": 0,
+    "name": "不動産会社の顧客管理CRM",
+    "category": "業務システム",
+    "reward": 9400000,
+    "upfrontPayment": 3760000,
+    "requiredWork": 560,
+    "deadlineWeeks": 17,
+    "recommendedPeople": 3,
+    "requiredSkills": {
+      "web": 68,
+      "mobile": 20,
+      "infrastructure": 28
+    },
+    "qualityRequirement": 66,
+    "reputationReward": 9,
+    "penalty": 2000000
+  },
+  {
+    "id": "logistics_driver_app",
+    "minCompanyLevel": 2,
+    "minReputation": 0,
+    "name": "配送ドライバー向けアプリ",
+    "category": "モバイル",
+    "reward": 10200000,
+    "upfrontPayment": 4080000,
+    "requiredWork": 600,
+    "deadlineWeeks": 17,
+    "recommendedPeople": 3,
+    "requiredSkills": {
+      "web": 35,
+      "mobile": 80,
+      "infrastructure": 30
+    },
+    "qualityRequirement": 70,
+    "reputationReward": 9,
+    "penalty": 2200000
+  },
+  {
+    "id": "insurance_agency_portal",
+    "minCompanyLevel": 2,
+    "minReputation": 0,
+    "name": "保険代理店の顧客ポータル",
+    "category": "金融",
+    "reward": 11000000,
+    "upfrontPayment": 4400000,
+    "requiredWork": 660,
+    "deadlineWeeks": 18,
+    "recommendedPeople": 3,
+    "requiredSkills": {
+      "web": 70,
+      "mobile": 25,
+      "infrastructure": 35
+    },
+    "qualityRequirement": 70,
+    "reputationReward": 10,
+    "penalty": 2400000
+  },
+  {
+    "id": "factory_iot_monitor",
+    "minCompanyLevel": 2,
+    "minReputation": 0,
+    "name": "工場設備のIoT監視基盤",
+    "category": "データ基盤",
+    "reward": 13000000,
+    "upfrontPayment": 5200000,
+    "requiredWork": 780,
+    "deadlineWeeks": 19,
+    "recommendedPeople": 4,
+    "requiredSkills": {
+      "web": 45,
+      "mobile": 30,
+      "infrastructure": 70
+    },
+    "qualityRequirement": 74,
+    "reputationReward": 11,
+    "penalty": 2900000
+  },
+  {
+    "id": "manufacturing_mes",
+    "minCompanyLevel": 3,
+    "minReputation": 30,
+    "name": "製造業の生産管理システム刷新",
+    "category": "業務システム",
+    "reward": 15000000,
+    "upfrontPayment": 4500000,
+    "requiredWork": 900,
+    "deadlineWeeks": 20,
+    "recommendedPeople": 4,
+    "requiredSkills": {
+      "web": 65,
+      "mobile": 0,
+      "infrastructure": 50
+    },
+    "qualityRequirement": 72,
+    "reputationReward": 12,
+    "penalty": 3200000
+  },
+  {
+    "id": "university_portal",
+    "minCompanyLevel": 3,
+    "minReputation": 30,
+    "name": "大学の学務システム刷新",
+    "category": "業務システム",
+    "reward": 16000000,
+    "upfrontPayment": 4800000,
+    "requiredWork": 950,
+    "deadlineWeeks": 21,
+    "recommendedPeople": 4,
+    "requiredSkills": {
+      "web": 72,
+      "mobile": 30,
+      "infrastructure": 45
+    },
+    "qualityRequirement": 74,
+    "reputationReward": 12,
+    "penalty": 3400000
+  },
+  {
+    "id": "retail_member_platform",
+    "minCompanyLevel": 3,
+    "minReputation": 30,
+    "name": "小売チェーンのモバイル会員基盤",
+    "category": "モバイル",
+    "reward": 17000000,
+    "upfrontPayment": 5100000,
+    "requiredWork": 980,
+    "deadlineWeeks": 20,
+    "recommendedPeople": 4,
+    "requiredSkills": {
+      "web": 55,
+      "mobile": 75,
+      "infrastructure": 40
+    },
+    "qualityRequirement": 72,
+    "reputationReward": 13,
+    "penalty": 3800000
+  },
+  {
+    "id": "medical_record_link",
+    "minCompanyLevel": 3,
+    "minReputation": 30,
+    "name": "医療機関の電子カルテ連携",
+    "category": "基幹連携",
+    "reward": 19000000,
+    "upfrontPayment": 5700000,
+    "requiredWork": 1100,
+    "deadlineWeeks": 22,
+    "recommendedPeople": 5,
+    "requiredSkills": {
+      "web": 70,
+      "mobile": 0,
+      "infrastructure": 55
+    },
+    "qualityRequirement": 80,
+    "reputationReward": 14,
+    "penalty": 4800000
+  },
+  {
+    "id": "insurance_claim_engine",
+    "minCompanyLevel": 3,
+    "minReputation": 30,
+    "name": "保険金査定エンジン刷新",
+    "category": "金融",
+    "reward": 21000000,
+    "upfrontPayment": 6300000,
+    "requiredWork": 1250,
+    "deadlineWeeks": 23,
+    "recommendedPeople": 5,
+    "requiredSkills": {
+      "web": 60,
+      "mobile": 0,
+      "infrastructure": 70
+    },
+    "qualityRequirement": 82,
+    "reputationReward": 15,
+    "penalty": 5400000
+  },
+  {
+    "id": "retail_data_platform",
+    "minCompanyLevel": 4,
+    "minReputation": 55,
+    "name": "全国チェーンのデータ分析基盤",
+    "category": "データ基盤",
+    "reward": 36000000,
+    "upfrontPayment": 9000000,
+    "requiredWork": 2000,
+    "deadlineWeeks": 26,
+    "recommendedPeople": 6,
+    "requiredSkills": {
+      "web": 50,
+      "mobile": 0,
+      "infrastructure": 85
+    },
+    "qualityRequirement": 75,
+    "reputationReward": 19,
+    "penalty": 8400000
+  },
+  {
+    "id": "logistics_core_rebuild",
+    "minCompanyLevel": 4,
+    "minReputation": 55,
+    "name": "大手物流の基幹システム再構築",
+    "category": "基幹連携",
+    "reward": 40000000,
+    "upfrontPayment": 10000000,
+    "requiredWork": 2300,
+    "deadlineWeeks": 28,
+    "recommendedPeople": 7,
+    "requiredSkills": {
+      "web": 75,
+      "mobile": 0,
+      "infrastructure": 80
+    },
+    "qualityRequirement": 78,
+    "reputationReward": 20,
+    "penalty": 9500000
+  },
+  {
+    "id": "airline_booking_core",
+    "minCompanyLevel": 4,
+    "minReputation": 55,
+    "name": "航空会社の予約基盤刷新",
+    "category": "基幹連携",
+    "reward": 44000000,
+    "upfrontPayment": 11000000,
+    "requiredWork": 2500,
+    "deadlineWeeks": 29,
+    "recommendedPeople": 7,
+    "requiredSkills": {
+      "web": 80,
+      "mobile": 50,
+      "infrastructure": 82
+    },
+    "qualityRequirement": 84,
+    "reputationReward": 22,
+    "penalty": 12000000
+  },
+  {
+    "id": "bank_ledger_gateway",
+    "minCompanyLevel": 4,
+    "minReputation": 55,
+    "name": "金融機関の勘定系連携基盤",
+    "category": "金融",
+    "reward": 48000000,
+    "upfrontPayment": 12000000,
+    "requiredWork": 2700,
+    "deadlineWeeks": 30,
+    "recommendedPeople": 8,
+    "requiredSkills": {
+      "web": 60,
+      "mobile": 0,
+      "infrastructure": 90
+    },
+    "qualityRequirement": 88,
+    "reputationReward": 24,
+    "penalty": 15000000
+  },
+  {
+    "id": "mega_ec_replatform",
+    "minCompanyLevel": 5,
+    "minReputation": 75,
+    "name": "大手ECの購買基盤リプレース",
+    "category": "ECサイト",
+    "reward": 62000000,
+    "upfrontPayment": 15500000,
+    "requiredWork": 3300,
+    "deadlineWeeks": 32,
+    "recommendedPeople": 9,
+    "requiredSkills": {
+      "web": 90,
+      "mobile": 55,
+      "infrastructure": 75
+    },
+    "qualityRequirement": 82,
+    "reputationReward": 28,
+    "penalty": 18000000
+  },
+  {
+    "id": "gov_dx_platform",
+    "minCompanyLevel": 5,
+    "minReputation": 75,
+    "name": "自治体の住民向けDXプラットフォーム",
+    "category": "公共",
+    "reward": 76000000,
+    "upfrontPayment": 19000000,
+    "requiredWork": 4000,
+    "deadlineWeeks": 36,
+    "recommendedPeople": 10,
+    "requiredSkills": {
+      "web": 85,
+      "mobile": 60,
+      "infrastructure": 85
+    },
+    "qualityRequirement": 85,
+    "reputationReward": 32,
+    "penalty": 23000000
+  },
+  {
+    "id": "national_healthcare_id",
+    "minCompanyLevel": 5,
+    "minReputation": 75,
+    "name": "全国医療IDプラットフォーム",
+    "category": "公共",
+    "reward": 92000000,
+    "upfrontPayment": 23000000,
+    "requiredWork": 4500,
+    "deadlineWeeks": 38,
+    "recommendedPeople": 11,
+    "requiredSkills": {
+      "web": 88,
+      "mobile": 45,
+      "infrastructure": 92
+    },
+    "qualityRequirement": 90,
+    "reputationReward": 36,
+    "penalty": 29000000
+  },
+  {
+    "id": "carrier_customer_base",
+    "minCompanyLevel": 5,
+    "minReputation": 75,
+    "name": "通信キャリアの顧客基盤刷新",
+    "category": "基幹連携",
+    "reward": 110000000,
+    "upfrontPayment": 27500000,
+    "requiredWork": 5200,
+    "deadlineWeeks": 40,
+    "recommendedPeople": 12,
+    "requiredSkills": {
+      "web": 90,
+      "mobile": 0,
+      "infrastructure": 90
+    },
+    "qualityRequirement": 88,
+    "reputationReward": 40,
+    "penalty": 35000000
+  }
+]
