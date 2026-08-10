@@ -166,6 +166,28 @@ describe('セーブ／ロード', () => {
     expect(localStorage.getItem(storageKey(2))).toBeNull()
   })
 
+  it('現行スキーマでも週送りに必要な状態が欠けたセーブを拒否する', () => {
+    const state = playedState()
+    const broken = {
+      ...state,
+      rng: undefined,
+      results: undefined,
+      gameOutcome: null,
+      employees: state.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, idleWeeks: -1 }
+        : employee),
+    }
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: SAVE_SCHEMA_VERSION, createdAt: '', savedAt: '', week: broken.week, state: broken,
+    }))
+
+    const loaded = loadGame(1)
+
+    expect(loaded.ok).toBe(false)
+    if (loaded.ok) return
+    expect(loaded.reason).toContain('乱数状態')
+  })
+
   it('旧スキーマ(v2)のセーブは決着済み案件を集計へ畳み込んで移行できる', () => {
     const state = playedState()
     const legacy = {

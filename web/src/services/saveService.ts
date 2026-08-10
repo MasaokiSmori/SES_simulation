@@ -193,6 +193,7 @@ const validateEmployee = (value: unknown, label: string): string | null => {
   if (!isFiniteNumber(value.experience) || value.experience < 0) return `${name} の経験値が不正です`
   if (!isFiniteNumber(value.salary) || value.salary < 0) return `${name} の給与が不正です`
   if (!isInRange(value.fatigue, 0, 100) || !isInRange(value.satisfaction, 0, 100)) return `${name} の疲労または満足度が不正です`
+  if (!isInteger(value.idleWeeks) || value.idleWeeks < 0) return `${name} の待機週数が不正です`
   if (value.specialty !== null && !isOneOf(value.specialty, SPECIALTIES)) return `${name} の専門領域が不正です`
   // 専門領域だけ上限が解放されるため、値域はキャリアアップ後の上限で見る
   const skills = validateSkills(value.skills, `${name} のスキル`, CAREER.specialtySkillCap)
@@ -202,9 +203,27 @@ const validateEmployee = (value: unknown, label: string): string | null => {
   return validateTraining(value.training, name)
 }
 
+const validateRng = (value: unknown): string | null => {
+  if (!isRecord(value) || !isInteger(value.seed) || value.seed < 0 || !isInteger(value.cursor) || value.cursor < 0) {
+    return '乱数状態が不正です'
+  }
+  return null
+}
+
+const validateResults = (value: unknown): string | null => {
+  if (!isRecord(value)) return '案件集計が壊れています'
+  for (const key of ['delivered', 'failed', 'deliveredRevenue', 'penaltiesPaid', 'overdueWeeks', 'resignations', 'overtimeWeeks', 'peakEmployees'] as const) {
+    if (!isFiniteNumber(value[key]) || value[key] < 0) return `案件集計の ${key} が不正です`
+  }
+  for (const key of ['delivered', 'failed', 'overdueWeeks', 'resignations', 'overtimeWeeks', 'peakEmployees'] as const) {
+    if (!isInteger(value[key])) return `案件集計の ${key} が整数ではありません`
+  }
+  return null
+}
+
 const validateCandidate = (value: unknown): string | null => {
   // 採用候補は配置・研修・専門領域を持たない型なので、共通検証にかける前に補う
-  const employee = validateEmployee({ ...(isRecord(value) ? value : {}), assignedProjectId: null, training: null, specialty: null }, '採用候補')
+  const employee = validateEmployee({ ...(isRecord(value) ? value : {}), assignedProjectId: null, training: null, idleWeeks: 0, specialty: null }, '採用候補')
   if (employee) return employee
   const candidate = value as Record<string, unknown>
   if (!isFiniteNumber(candidate.joiningBonus) || candidate.joiningBonus < 0 || !isFiniteNumber(candidate.hiringFee) || candidate.hiringFee < 0) {
@@ -247,6 +266,11 @@ const validateState = (value: unknown): string | null => {
   const companyNumbers = state as Record<string, number>
   if (companyNumbers.totalRevenue < 0 || companyNumbers.totalExpense < 0 || !isInRange(state.reputation, 0, 100) || !isInRange(state.technicalDebt, 0, 100) || !isInteger(state.lastSalesWeek) || companyNumbers.lastSalesWeek < 0 || companyNumbers.lastSalesWeek > companyNumbers.week || !isInteger(state.marketBatch) || companyNumbers.marketBatch < 1) return '会社ステータスが範囲外です'
   if (state.gameOverReason !== null && typeof state.gameOverReason !== 'string') return 'ゲーム終了理由が不正です'
+  if (state.gameOutcome !== null && !isOneOf(state.gameOutcome, ['completed', 'bankrupt', 'collapsed'] as const)) return 'ゲーム終了種別が不正です'
+  const rng = validateRng(state.rng)
+  if (rng) return rng
+  const results = validateResults(state.results)
+  if (results) return results
 
   // イベントは未知のIDを読み込むと選択肢が引けなくなるため、存在するものだけを許す
   if (!Array.isArray(state.eventHistory) || state.eventHistory.some((id) => typeof id !== 'string')) {

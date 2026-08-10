@@ -1228,6 +1228,8 @@ export const advanceWeek = (state: GameState): GameState => {
   const experienceByEmployeeId = new Map<string, number>()
   const workedProjectByEmployeeId = new Map<string, Project>()
   const releasedProjectIds = new Set<string>()
+  // 決着済み案件はこの週の終わりに状態から取り除くため、実際の検収額を別に保持する。
+  const deliveryRevenueByProjectId = new Map<string, number>()
 
   const projects = state.projects.map((project) => {
     if (isProjectClosed(project)) return project
@@ -1316,6 +1318,7 @@ export const advanceWeek = (state: GameState): GameState => {
     // 専門職が参画していると、その領域を要求する案件では顧客へ上乗せ請求できる
     const premium = specialistPremium(assigned, updated)
     const payout = Math.round(remainingContractValue * payoutRate * (1 + premium))
+    deliveryRevenueByProjectId.set(project.id, payout)
     cash += payout
     totalRevenue += payout
     reputation = clamp(reputation + (deliveryScore >= 0 ? updated.reputationReward : -updated.reputationReward), 0, 100)
@@ -1441,7 +1444,9 @@ export const advanceWeek = (state: GameState): GameState => {
   const results: ProjectResults = settled.reduce((total, project) => ({
     delivered: total.delivered + (project.status === 'completed' ? 1 : 0),
     failed: total.failed + (project.status === 'failed' ? 1 : 0),
-    deliveredRevenue: total.deliveredRevenue + (project.status === 'completed' ? Math.max(0, project.reward - project.upfrontPayment) : 0),
+    deliveredRevenue: total.deliveredRevenue + (project.status === 'completed'
+      ? deliveryRevenueByProjectId.get(project.id) ?? 0
+      : 0),
     penaltiesPaid: total.penaltiesPaid + (project.status === 'failed' ? project.penalty : 0),
     overdueWeeks: total.overdueWeeks,
     resignations: total.resignations,

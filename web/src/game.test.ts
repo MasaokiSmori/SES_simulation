@@ -672,6 +672,31 @@ describe('会社経営のコアループ', () => {
     expect(withSpecialist.cash).toBeGreaterThan(plain.cash)
   })
 
+  it('納品集計は品質による減額と専門職プレミアムを反映した実入金額になる', () => {
+    const initial = createInitialState()
+    const accepted = acceptProject(initial, initial.offers[0].id)
+    const project = {
+      ...accepted.projects[0],
+      requiredWork: 1,
+      quality: 50,
+      qualityRequirement: 75,
+      clientSatisfaction: 50,
+      technicalDebt: 0,
+    }
+    const staffed = assignEmployee({
+      ...accepted,
+      projects: [project],
+      employees: accepted.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, specialty: 'web' as const }
+        : employee),
+    }, project.id, 'emp-001')
+
+    const next = advanceWeek(staffed)
+    const remainingContractValue = project.reward - project.upfrontPayment
+    // 品質不足で検収は70%、Web専門職の参画で15%上乗せされる。
+    expect(next.results.deliveredRevenue).toBe(Math.round(remainingContractValue * 0.7 * (1 + CAREER.rewardPremium)))
+  })
+
   it('研修は職種ごとに受講できるものが分かれる', () => {
     expect(availableTrainingPrograms('engineer')).toEqual(['web', 'mobile', 'infrastructure', 'security', 'data', 'leadership'])
     expect(availableTrainingPrograms('sales')).toEqual(['negotiation', 'leadership'])
