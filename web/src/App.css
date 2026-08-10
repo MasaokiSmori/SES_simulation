@@ -5,8 +5,9 @@
  * .app-shell がスクロールコンテナ化して .turn-bar の sticky が効かなくなる。
  * はみ出しは grid 側（minmax(0,1fr) と min-width:0）で断つ。
  */
-.app-shell { max-width: 1540px; margin: 0 auto; padding: 28px; }
+.app-shell { max-width: 1540px; margin: 0 auto; padding: 14px 28px; }
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+.header-actions button { min-height: 30px; padding: 4px 10px; font-size: 12.5px; }
 .eyebrow { margin: 0 0 4px; color: #87a1bb; font-size: 12px; font-weight: 700; letter-spacing: .12em; }
 h1, h2, h3, p { margin: 0; }
 h1 { color: #ffd159; font-size: clamp(30px, 4vw, 44px); letter-spacing: -.03em; }
@@ -38,17 +39,17 @@ button.secondary { background: transparent; }
 .office-compact button { min-height: 28px; padding: 2px 10px; font-size: 11.5px; white-space: nowrap; }
 
 /* 次にやること。バーの下段に薄く出す */
-.turn-hint { margin-top: 8px; padding: 6px 10px; border-radius: 7px; background: #21394d; color: #dcecff; font-size: 12.5px; }
+.turn-foot { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+.turn-hint, .turn-hint-spacer { flex: 1; min-width: 0; }
+.turn-hint { padding: 6px 10px; border-radius: 7px; background: #21394d; color: #dcecff; font-size: 12.5px; }
 .turn-hint strong { margin-right: 8px; color: #ffd159; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: hidden; border: 1px solid #314a66; border-radius: 12px; background: #172638; }
-.stat-grid > div { min-width: 0; min-height: 74px; padding: 13px 16px; border-right: 1px solid #314a66; }
+.stat-grid > div { min-width: 0; min-height: 62px; padding: 9px 14px; border-right: 1px solid #314a66; }
 .stat-grid > div:last-child { border-right: 0; }
 .stat-grid span { display: block; color: #90a9c2; font-size: 12px; }
-.stat-grid strong { display: block; overflow: hidden; margin-top: 5px; font-size: 16px; color: #f7f9fd; text-overflow: ellipsis; white-space: nowrap; }
-.guide, .notice { display: flex; gap: 14px; align-items: center; margin-top: 16px; padding: 12px 14px; border-radius: 9px; background: #21394d; color: #dcecff; }
-.guide strong { color: #ffd159; }
-.notice { background: #67343b; color: #ffe3e4; font-weight: 700; }
+.stat-grid strong { display: block; overflow: hidden; margin-top: 3px; font-size: 16px; color: #f7f9fd; text-overflow: ellipsis; white-space: nowrap; }
+.stat-grid > .stat-wrap strong { overflow: visible; font-size: 14px; line-height: 1.3; white-space: normal; }
 
 .modal-backdrop { display: grid; position: fixed; z-index: 20; inset: 0; padding: 20px; place-items: center; overflow-y: auto; background: rgba(7, 13, 21, .72); }
 .modal { width: min(560px, 100%); padding: 18px; border: 1px solid #3b5875; border-radius: 12px; background: #16283c; box-shadow: 0 18px 48px rgba(0, 0, 0, .45); }
@@ -64,14 +65,7 @@ button.secondary { background: transparent; }
 .slot-actions button { min-height: 32px; padding: 4px 10px; font-size: 12.5px; }
 .modal-note { margin-top: 13px; color: #9ab5cc; font-size: 12px; line-height: 1.6; }
 
-.office { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 16px; padding: 12px 14px; border: 1px solid #3b5875; border-radius: 9px; background: #1b3149; }
-.office-current { display: grid; gap: 3px; }
-.office-current strong { color: #ffd159; font-size: 15px; }
-.office-current span, .office-next span { color: #b6c8d9; font-size: 12.5px; }
-.office-next { display: grid; flex: 1; gap: 3px; min-width: 240px; }
-.office-next > span:first-child { color: #cfe6ff; font-weight: 700; }
-.office-blockers { color: #ffc98d !important; }
-.office button { white-space: nowrap; }
+.office-blockers { color: #ffc98d; }
 
 /* 各セクションを横一列にして、件数が増えても縦に伸びないようにする */
 /*
@@ -79,9 +73,18 @@ button.secondary { background: transparent; }
  * ページ全体が横スクロールしてしまう。トラックを minmax(0,1fr) にし、
  * 各セクションにも min-width:0 を与えて、スクロールを .card-list の内側に閉じ込める。
  */
-.game-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
-.column, .log-panel { min-width: 0; padding: 12px 14px; border: 1px solid #304966; border-radius: 12px; background: #192c42; }
-.section-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 12px; }
+.game-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+/*
+ * 帯を4本縦に積むと、案件が進行し始めた時点で 1440x900 に収まらない（実測 1170px）。
+ * 案件候補と進行中案件はどちらも横に空きが出るため、広い画面では横に並べる。
+ * 社員とログは全幅のまま（社員はカードが幅を要求し、ログは1行に畳まれている）。
+ */
+@media (min-width: 1200px) {
+  .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .employees-column, .log-panel { grid-column: 1 / -1; }
+}
+.column, .log-panel { min-width: 0; padding: 10px 12px; border: 1px solid #304966; border-radius: 12px; background: #192c42; }
+.section-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 8px; }
 .section-heading > span { color: #9ab5cc; font-size: 13px; }
 .section-actions { display: flex; align-items: center; gap: 9px; }
 .section-actions h2 { white-space: nowrap; }
@@ -90,7 +93,7 @@ button.secondary { background: transparent; }
 .card-list, .employee-list {
   display: flex; gap: 10px; align-items: flex-start;
   overflow-x: auto; overflow-y: hidden;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   scrollbar-width: thin;
   scrollbar-color: #4a6c92 #14243a;
 }
@@ -105,7 +108,9 @@ button.secondary { background: transparent; }
 }
 
 /* 開閉式の引き出し。ボタンの束をたたんでカード高を一定に保つ */
-.card-drawer { margin-top: 9px; }
+.card-drawer { margin-top: 7px; }
+/* 引き出しの中に畳んだ必要スキル。誰を配置するか決めるときだけ見えればよい */
+.drawer-skills { margin-bottom: 6px; }
 .card-drawer > summary {
   display: flex; gap: 8px; justify-content: space-between; align-items: center;
   min-height: 30px; padding: 4px 9px;
@@ -119,7 +124,7 @@ button.secondary { background: transparent; }
 .drawer-count { color: #9ab5cc; font-size: 11px; font-weight: 400; }
 .project-card, .employee-card, .candidate-card { display: flex; flex-direction: column; border: 1px solid #3b5875; border-radius: 10px; padding: 11px; background: #1d3249; }
 .card-heading { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.pill, .status { display: inline-flex; align-items: center; min-height: 22px; border-radius: 999px; padding: 2px 8px; color: #cfe6ff; background: #284964; font-size: 12px; font-weight: 700; }
+.pill, .status { display: inline-flex; flex: 0 0 auto; align-items: center; min-height: 22px; white-space: nowrap; border-radius: 999px; padding: 2px 8px; color: #cfe6ff; background: #284964; font-size: 12px; font-weight: 700; }
 .status.accepted { color: #dce9f9; background: #33506e; }
 .status.development { color: #d6ecff; background: #2a5a86; }
 .status.at_risk { color: #ffe4bd; background: #8a5716; }
@@ -137,8 +142,7 @@ button.secondary { background: transparent; }
 .project-card h3, .candidate-card h3 { line-height: 1.35; }
 .metrics, .skills, .employee-card p { margin-top: 6px; color: #b6c8d9; font-size: 12px; line-height: 1.45; }
 .skills { color: #87b9e5; }
-.project-card button, .candidate-card button { width: 100%; margin-top: auto; }
-.project-card > button, .candidate-card > button { margin-top: 10px; }
+.project-card > button, .candidate-card > button { width: 100%; margin-top: auto; padding-top: 8px; }
 .assignment-buttons { display: grid; gap: 5px; max-height: 168px; overflow-y: auto; margin-top: 7px; }
 .assignment-buttons button { min-height: 33px; font-size: 13px; }
 .progress-track { height: 8px; overflow: hidden; margin-top: 12px; border-radius: 999px; background: #0f1c2a; }
@@ -183,14 +187,13 @@ button.secondary { background: transparent; }
 @media (max-width: 700px) {
   .app-shell { padding: 16px; }
   /* 6項目が縦積みになると sticky 要素がビューポートより高くなるため固定を解除する */
-  .turn-bar { position: static; }
+  .turn-bar { position: static; grid-template-columns: 1fr; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid > div { min-height: 56px; }
   .turn-bar { grid-template-columns: 1fr; margin: 0 -16px; padding: 10px 16px 12px; }
   .turn-bar .advance-button { width: 100%; }
-  .app-header, .guide { align-items: flex-start; flex-direction: column; }
+  .turn-foot { flex-direction: column; align-items: stretch; }
   .log-body { grid-template-columns: 1fr; }
-  .turn-bar { grid-template-columns: 1fr; }
   .stat-grid > div { border-right: 0; border-bottom: 1px solid #314a66; }
   .stat-grid > div:last-child { border-bottom: 0; }
 }
@@ -285,3 +288,5 @@ button.secondary { background: transparent; }
 
 /* 決着後は盤面を操作できないことを見た目でも示す */
 .board-locked { position: relative; opacity: .55; filter: saturate(.6); pointer-events: none; }
+
+.office-compact .office-blockers { font-size: 10.5px; }

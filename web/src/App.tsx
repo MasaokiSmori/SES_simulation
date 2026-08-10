@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useModal } from './hooks/useModal'
 import {
   AUTOSAVE_SLOT,
   MANUAL_SLOTS,
@@ -160,7 +161,7 @@ function CashChart({ history }: { history: number[] }) {
   const zeroY = padding + (1 - (0 - min) / range) * (height - padding * 2)
 
   return (
-    <div className="cash-chart" aria-label="現金推移グラフ">
+    <div className="cash-chart">
       <div className="chart-labels"><span>直近{history.length}週</span><span>現在 {formatYen(history.at(-1) ?? 0)}</span></div>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`直近${history.length}週の現金推移。現在 ${formatYen(history.at(-1) ?? 0)}、最高 ${formatYen(max)}、最低 ${formatYen(Math.min(...history))}`}>
         <line className="chart-base" x1={padding} x2={width - padding} y1={height - padding} y2={height - padding} />
@@ -176,13 +177,16 @@ function CashChart({ history }: { history: number[] }) {
 }
 
 function TutorialModal({ onClose }: { onClose: () => void }) {
+  const ref = useModal(true, onClose)
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={ref as React.RefObject<HTMLElement>}
         className="modal tutorial-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="tutorial-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-heading">
@@ -197,7 +201,7 @@ function TutorialModal({ onClose }: { onClose: () => void }) {
             </li>
           ))}
         </ol>
-        <p className="modal-note">画面右上の「遊び方」からいつでも開けます。</p>
+        <p className="modal-note">上部バー右下の「遊び方」からいつでも開けます。</p>
       </section>
     </div>
   )
@@ -236,10 +240,6 @@ const TUTORIAL_STEPS: { heading: string; body: string }[] = [
   },
 ]
 
-/**
- * `initialGame` を渡すとタイトルを飛ばしてその状態から始まる。
- * テストからの盤面描画と、将来の「特定の局面を共有する」用途のための入口。
- */
 /** 横スクロール帯を1画面分ずつ送る。マウスだけでは横スクロールできないため用意する。 */
 const scrollBand = (element: HTMLElement | null, direction: 1 | -1) => {
   element?.scrollBy({ left: direction * Math.round(element.clientWidth * 0.8), behavior: 'smooth' })
@@ -254,6 +254,10 @@ function ScrollNav({ target }: { target: React.RefObject<HTMLDivElement | null> 
   )
 }
 
+/**
+ * `initialGame` を渡すとタイトルを飛ばしてその状態から始まる。
+ * テストからの盤面描画と、将来の「特定の局面を共有する」用途のための入口。
+ */
 function App({ initialGame }: { initialGame?: GameState } = {}) {
   const [game, setGame] = useState(() => initialGame ?? createInitialState(createSeed()))
   const [saveOpen, setSaveOpen] = useState(false)
@@ -264,6 +268,20 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
   const [screen, setScreen] = useState<'title' | 'playing'>(initialGame ? 'playing' : 'title')
   const [tutorialOpen, setTutorialOpen] = useState(false)
   const [hiringOpen, setHiringOpen] = useState(false)
+  const closeHiring = useCallback(() => setHiringOpen(false), [])
+  const closeSave = useCallback(() => setSaveOpen(false), [])
+  const noop = useCallback(() => {}, [])
+  const hiringRef = useModal(hiringOpen, closeHiring)
+  const saveRef = useModal(saveOpen, closeSave)
+  // イベントは回答するまで閉じられないので、Escape は無効にしてフォーカスだけ閉じ込める
+  const eventRef = useModal(Boolean(game.pendingEvent), noop, { dismissible: false })
+  /** 追加された要素まで帯を送る。押しても画面外に足されるだけだと反応が無いように見える */
+  const revealLast = (target: React.RefObject<HTMLDivElement | null>) => {
+    requestAnimationFrame(() => {
+      const list = target.current
+      list?.lastElementChild?.scrollIntoView({ behavior: 'smooth', inline: 'end', block: 'nearest' })
+    })
+  }
   const offersRef = useRef<HTMLDivElement>(null)
   const projectsRef = useRef<HTMLDivElement>(null)
   const employeesRef = useRef<HTMLDivElement>(null)
@@ -319,7 +337,10 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
       return
     }
     navigator.clipboard.writeText(text).then(
-      () => { setShareCopied(true) },
+      () => {
+        setShareCopied(true)
+        window.setTimeout(() => setShareCopied(false), 2000)
+      },
       () => { window.prompt('この内容をコピーしてください', text) },
     )
   }
@@ -375,7 +396,10 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
           className="primary"
           type="button"
           disabled={!canHire}
-          onClick={() => setGame((current) => hireCandidate(current, candidate.id))}
+          onClick={() => {
+            setGame((current) => hireCandidate(current, candidate.id))
+            revealLast(employeesRef)
+          }}
         >
           {!seatsLeft ? '席が足りません' : game.cash < cost ? '資金不足' : '採用する'}
         </button>
@@ -385,6 +409,8 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
 
   const renderProject = (project: Project, owned: boolean) => {
     const overdueWeeks = Math.max(0, -project.remainingWeeks)
+    const requiredSkillsText = SKILL_KEYS.filter((skill) => project.requiredSkills[skill] > 0)
+      .map((skill) => `${skillLabel[skill]} ${project.requiredSkills[skill]}`).join(' / ')
     const effect = combinedPolicyEffect(project.policy, project.overtime)
     // 配置の過不足は受注後こそ判断材料になるので、推奨人数と実効率を常に見せる
     const assignedEngineers = game.employees.filter((employee) => employee.assignedProjectId === project.id && employee.role === 'engineer').length
@@ -411,7 +437,14 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
         <h3>{project.name}</h3>
         {owned ? (
           <>
-            <div className="progress-track" aria-label={`進捗 ${projectProgress(project)}%`}>
+            <div
+              className="progress-track"
+              role="progressbar"
+              aria-valuenow={projectProgress(project)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`${project.name} の進捗`}
+            >
               <div className="progress-fill" style={{ width: `${projectProgress(project)}%` }} />
             </div>
             <p className="metrics">
@@ -429,13 +462,13 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
               )}
             </p>
             {requiresProjectManager(project) && staffing.pm === 0 && (
-              <p className="risk-note" role="status">
+              <p className="risk-note">
                 推奨 {project.recommendedPeople}人規模の案件です。PMが不在のため統率が取れず、進捗が
                 {' '}×{PM_EFFECTS.missingPmPenalty.toFixed(2)} に低下しています。
               </p>
             )}
             {project.status === 'at_risk' && (
-              <p className="risk-note" role="status">
+              <p className="risk-note">
                 納期を超過しています。毎週 {formatYen(Math.round(project.penalty * 0.15))} の追加費用が発生し、品質と顧客満足が下がり続けます。進捗100%まで人員を投入して決着させてください。
               </p>
             )}
@@ -492,10 +525,12 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
         ) : (
           <p className="metrics">{formatYen(project.reward)} ・ {project.deadlineWeeks}週 ・ 推奨 {project.recommendedPeople}人</p>
         )}
-        <p className="skills">
-          必要スキル：{SKILL_KEYS.filter((skill) => project.requiredSkills[skill] > 0)
-            .map((skill) => `${skillLabel[skill]} ${project.requiredSkills[skill]}`).join(' / ')}
-        </p>
+        {/*
+          受注前は「受けるかどうか」の判断材料なのでカード表面に出す。
+          受注後は「誰を入れるか」を決めるときにしか要らないため、配置の引き出しの中へ畳む。
+          カード表面から2行（約40px）減り、帯が1画面に収まる。
+        */}
+        {!owned && <p className="skills">必要スキル：{requiredSkillsText}</p>}
         {owned ? (
           <details className="card-drawer">
             <summary>
@@ -503,6 +538,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
               <span className="drawer-count">{assignableEmployees.length}人 待機</span>
             </summary>
             <div className="assignment-buttons">
+            <p className="skills drawer-skills">必要スキル：{requiredSkillsText}</p>
             {assignableEmployees.map((employee) => (
               <button
                 key={employee.id}
@@ -521,7 +557,14 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
             </div>
           </details>
         ) : (
-          <button className="primary" type="button" onClick={() => setGame((current) => acceptProject(current, project.id))}>
+          <button
+            className="primary"
+            type="button"
+            onClick={() => {
+              setGame((current) => acceptProject(current, project.id))
+              revealLast(projectsRef)
+            }}
+          >
             受注する（着手金 {formatYen(project.upfrontPayment)}）
           </button>
         )}
@@ -610,24 +653,17 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
 
   return (
     <main className="app-shell">
-      <header className="app-header">
-        <div>
-          <p className="eyebrow">ENGINEERING COMPANY SIMULATION</p>
-          <h1>Dev Company</h1>
-        </div>
-        <div className="header-actions">
-          <button type="button" className="secondary" onClick={() => setTutorialOpen(true)}>遊び方</button>
-          <button type="button" className="secondary" onClick={resetGame}>新規ゲーム</button>
-          <button type="button" className="primary" onClick={openSaveDialog}>保存 / 再開</button>
-        </div>
-      </header>
-
+      {/*
+        盤面ではタイトルの大見出しを出さない。装飾に約90pxを使うと、
+        4本の帯が1画面に収まらなくなる。会社名と週は stat-grid の先頭が担い、
+        操作系は上部バーの下段へ寄せる。
+      */}
       {/* 週送りはステータスと並べて上部に固定する。スクロールしても押せて、変化した数値がそのまま視界に入る */}
       <div className="turn-bar">
         <section className="stat-grid" aria-label="会社ステータス">
           <div><span>第 {game.week} 週 ・ Lv.{game.companyLevel}</span><strong>{level.name}</strong></div>
           <div><span>現金</span><strong>{formatYen(game.cash)}</strong></div>
-          <div><span>売上 / 利益</span><strong>{formatYen(game.totalRevenue)} / {formatYen(profit)}</strong></div>
+          <div className="stat-wrap"><span>売上 / 利益</span><strong>{formatYen(game.totalRevenue)} / {formatYen(profit)}</strong></div>
           <div><span>次回固定費</span><strong>{formatYen(nextFixedCost)}</strong></div>
           <div title={`評判により、営業活動の案件候補 +${reputation.offerCountBonus}件、報酬 ×${reputation.rewardMultiplier.toFixed(2)}、採用候補スキル +${reputation.candidateSkillBonus} になります。`}><span>評判 / 技術的負債</span><strong>{game.reputation} / {Math.round(game.technicalDebt)}</strong></div>
           <div><span>社員満足</span><strong>{averageSatisfaction}</strong></div>
@@ -635,6 +671,9 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
         <div className="office-compact">
           <span className="office-seats">席 {game.employees.length}/{capacity}</span>
           <span className="muted">家賃 {formatYen(level.rentPerMonth)}/月</span>
+          {move.next && move.blockers.length > 0 && (
+            <span className="office-blockers" title={move.blockers.join(' / ')}>未達：{move.blockers[0]}</span>
+          )}
           {move.next ? (
             <button
               type="button"
@@ -665,9 +704,17 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
         >
           次の週へ <span>→</span>
         </button>
-        {!game.gameOverReason && (
-          <p className="turn-hint" aria-label="次にやること"><strong>次にやること</strong>{nextStepHint}</p>
-        )}
+        {/* 下段。左に案内、右に画面全体の操作を置き、1行で使い切る */}
+        <div className="turn-foot">
+          {!game.gameOverReason
+            ? <p className="turn-hint" aria-label="次にやること"><strong>次にやること</strong>{nextStepHint}</p>
+            : <span className="turn-hint-spacer" />}
+          <div className="header-actions">
+            <button type="button" className="secondary" onClick={() => setTutorialOpen(true)}>遊び方</button>
+            <button type="button" className="secondary" onClick={resetGame}>新規ゲーム</button>
+            <button type="button" className="primary" onClick={openSaveDialog}>保存 / 再開</button>
+          </div>
+        </div>
       </div>
 
       {ending && (
@@ -722,15 +769,17 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
       {hiringOpen && (
         <div className="modal-backdrop" role="presentation" onClick={() => setHiringOpen(false)}>
           <section
+            ref={hiringRef as React.RefObject<HTMLElement>}
             className="modal hiring-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="hiring-title"
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="modal-heading">
               <h2 id="hiring-title">採用候補</h2>
-              <button type="button" onClick={() => setHiringOpen(false)}>閉じる</button>
+              <button type="button" onClick={closeHiring}>閉じる</button>
             </div>
             <p className="modal-message">席 {game.employees.length}/{capacity}人 ・ 候補は月末に入れ替わります。</p>
             <div className="card-list hiring-list">
@@ -744,7 +793,14 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
 
       {pendingEvent && (
         <div className="modal-backdrop" role="presentation">
-          <section className="modal event-modal" role="dialog" aria-modal="true" aria-labelledby="event-title">
+          <section
+            ref={eventRef as React.RefObject<HTMLElement>}
+            className="modal event-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="event-title"
+            tabIndex={-1}
+          >
             <div className="modal-heading">
               <h2 id="event-title">{pendingEvent.definition.title}</h2>
               <span className="pill">{pendingEvent.definition.category}</span>
@@ -773,15 +829,17 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
       {saveOpen && (
         <div className="modal-backdrop" role="presentation" onClick={() => setSaveOpen(false)}>
           <section
+            ref={saveRef as React.RefObject<HTMLElement>}
             className="modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="save-dialog-title"
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="modal-heading">
               <h2 id="save-dialog-title">保存 / 再開</h2>
-              <button type="button" onClick={() => setSaveOpen(false)}>閉じる</button>
+              <button type="button" onClick={closeSave}>閉じる</button>
             </div>
             {saveMessage && <p className="modal-message" role="status">{saveMessage}</p>}
             <ul className="slot-list">
@@ -900,7 +958,14 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                     {showsSkills(employee.role) && (
                       <p className="skills">{SKILL_KEYS.map((skill) => `${skillLabel[skill]} ${Math.round(employee.skills[skill])}`).join(' / ')}</p>
                     )}
-                    <div className="experience-track" aria-label={maxed ? 'レベル上限' : `経験値 ${Math.round(employee.experience)} / ${nextLevelAt}`}>
+                    <div
+                      className="experience-track"
+                      role="progressbar"
+                      aria-valuenow={maxed ? nextLevelAt : Math.round(employee.experience)}
+                      aria-valuemin={0}
+                      aria-valuemax={nextLevelAt}
+                      aria-label={`${employee.name} の経験値`}
+                    >
                       <div className="experience-fill" style={{ width: `${maxed ? 100 : (employee.experience / nextLevelAt) * 100}%` }} />
                     </div>
                     <p className="metrics">
@@ -927,7 +992,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                       <p className="muted training-locked">案件に参画中は研修を受けられません。</p>
                     )}
                     {atRiskOfLeaving && (
-                      <p className="quit-warning" role="status">
+                      <p className="quit-warning">
                         退職の兆候があります（満足 {Math.round(employee.satisfaction)}・疲労 {employee.fatigue}）。
                         残業を止めるか、研修や案件配置で報いてください。
                       </p>

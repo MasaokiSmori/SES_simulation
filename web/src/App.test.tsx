@@ -68,6 +68,30 @@ describe('画面の描画', () => {
     expect(markup).not.toContain('class="office"')
   })
 
+  it('盤面では装飾ヘッダーを出さず、操作ボタンを上部バーへ寄せる', () => {
+    // タイトルの大見出しに約90px使うと、帯が1画面に収まらない
+    expect(markup).not.toContain('app-header')
+    expect(markup).not.toContain('ENGINEERING COMPANY SIMULATION')
+
+    const turnBar = markup.slice(markup.indexOf('class="turn-bar"'), markup.indexOf('class="game-grid"'))
+    expect(turnBar).toContain('turn-foot')
+    for (const action of ['遊び方', '新規ゲーム', '保存 / 再開']) {
+      expect(turnBar).toContain(action)
+    }
+  })
+
+  it('必要スキルは受注前だけカード表面に出す', () => {
+    const playing = renderToStaticMarkup(<App initialGame={startedProject()} />)
+    const ownedCard = playing.match(/<article class="project-card">(?:(?!<\/article>)[\s\S])*?受注済[\s\S]*?<\/article>/)?.[0] ?? ''
+
+    expect(ownedCard).toContain('技術者を配置')
+    // 受注後は配置の引き出しの中へ畳む（カード表面には出さない）
+    expect(ownedCard).toContain('drawer-skills')
+    expect(ownedCard).not.toMatch(/<p class="skills">必要スキル/)
+    // 受注前のカードでは表面に残る
+    expect(markup).toContain('<p class="skills">必要スキル')
+  })
+
   it('次にやることが上部バーに出る', () => {
     expect(markup).toContain('turn-hint')
     expect(markup).toContain('次にやること')
@@ -169,6 +193,22 @@ describe('画面の描画', () => {
     // 件数が増えても縦に伸びないよう、ボタンの束は引き出しに畳む
     expect(markup).toContain('card-drawer')
     expect(markup).toContain('育成')
+  })
+
+  it('進捗・経験値バーが progressbar として読める', () => {
+    // 進捗バーは受注後のカードにしか無いため、進行中の盤面で確かめる
+    const playing = renderToStaticMarkup(<App initialGame={startedProject()} />)
+
+    expect(playing).toMatch(/class="progress-track" role="progressbar"[^>]*aria-valuemax="100"/)
+    expect(markup).toMatch(/class="experience-track" role="progressbar"/)
+    // role の無い div への aria-label は残さない
+    expect(markup).not.toContain('class="cash-chart" aria-label')
+  })
+
+  it('引っ越しの未達条件がツールチップ以外にも出る', () => {
+    // disabled ボタンの title は Chrome/Safari で表示されないため、本文にも出す
+    expect(markup).toContain('office-blockers')
+    expect(markup).toMatch(/未達：社員 10\/12人/)
   })
 
   it('継続中はリザルト画面を出さない', () => {
