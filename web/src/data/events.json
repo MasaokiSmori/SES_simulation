@@ -1,0 +1,256 @@
+[
+  {
+    "id": "spec_change", "category": "案件", "weight": 12,
+    "title": "仕様変更の要請",
+    "text": "「{project}」の顧客から、追加の要望が届きました。契約範囲を超えていますが、断れば関係が悪化します。",
+    "conditions": { "minWeek": 6, "requiresActiveProject": true },
+    "choices": [
+      { "label": "受け入れる", "detail": "工数は増えるが顧客の信頼を得る",
+        "effects": [{ "type": "projectProgress", "value": -70 }, { "type": "clientSatisfaction", "value": 12 }] },
+      { "label": "追加費用を提示する", "detail": "きちんと請求する。関係は少し冷える",
+        "effects": [{ "type": "cash", "value": 900000 }, { "type": "clientSatisfaction", "value": -6 }] },
+      { "label": "契約範囲外として断る", "detail": "納期は守れるが、評判に響く",
+        "effects": [{ "type": "clientSatisfaction", "value": -14 }, { "type": "reputation", "value": -2 }] }
+    ]
+  },
+  {
+    "id": "production_incident", "category": "案件", "weight": 10,
+    "title": "本番環境の障害",
+    "text": "「{project}」で本番環境のエラー率が急上昇しました。金曜の夕方です。",
+    "conditions": { "minWeek": 8, "requiresActiveProject": true, "minProjectDebt": 12 },
+    "choices": [
+      { "label": "即座にロールバックする", "detail": "被害は最小。進捗は巻き戻る",
+        "effects": [{ "type": "projectProgress", "value": -45 }, { "type": "projectQuality", "value": 4 }, { "type": "clientSatisfaction", "value": -4 }] },
+      { "label": "総力を挙げて原因を追う", "detail": "品質は守れるが、チームが消耗する",
+        "effects": [{ "type": "teamFatigue", "value": 16 }, { "type": "projectQuality", "value": 7 }] },
+      { "label": "暫定対応で乗り切る", "detail": "今は止まるが、負債が残る",
+        "effects": [{ "type": "projectDebt", "value": 14 }, { "type": "clientSatisfaction", "value": -3 }] }
+    ]
+  },
+  {
+    "id": "deadline_pullup", "category": "案件", "weight": 8,
+    "title": "納期前倒しの要請",
+    "text": "「{project}」の顧客が、社内都合で2週間の前倒しを打診してきました。",
+    "conditions": { "minWeek": 10, "requiresActiveProject": true },
+    "choices": [
+      { "label": "受ける（報奨金あり）", "detail": "納期が2週縮まるが、まとまった追加報酬",
+        "effects": [{ "type": "projectDeadline", "value": -2 }, { "type": "cash", "value": 1400000 }] },
+      { "label": "現行の納期を守る", "detail": "無理はしない。顧客はやや不満",
+        "effects": [{ "type": "clientSatisfaction", "value": -7 }] }
+    ]
+  },
+  {
+    "id": "requirement_gap", "category": "案件", "weight": 9,
+    "title": "要件漏れの発覚",
+    "text": "「{project}」で、初期ヒアリングから抜け落ちていた要件が見つかりました。",
+    "conditions": { "minWeek": 8, "requiresActiveProject": true },
+    "choices": [
+      { "label": "自社負担で作り込む", "detail": "信頼は守るが持ち出しになる",
+        "effects": [{ "type": "projectProgress", "value": -50 }, { "type": "clientSatisfaction", "value": 6 }] },
+      { "label": "顧客と責任分界を協議する", "detail": "時間はかかるが筋は通す",
+        "effects": [{ "type": "clientSatisfaction", "value": -5 }, { "type": "teamFatigue", "value": 5 }] }
+    ]
+  },
+  {
+    "id": "external_api_down", "category": "案件", "weight": 7,
+    "title": "外部APIの障害",
+    "text": "「{project}」が依存している外部サービスが停止しました。復旧の見込みは立っていません。",
+    "conditions": { "minWeek": 6, "requiresActiveProject": true },
+    "choices": [
+      { "label": "代替実装を急ぐ", "detail": "工数を割いて回避する",
+        "effects": [{ "type": "projectProgress", "value": -35 }, { "type": "teamFatigue", "value": 8 }] },
+      { "label": "復旧を待つ", "detail": "手は空くが、顧客には説明が要る",
+        "effects": [{ "type": "clientSatisfaction", "value": -8 }] }
+    ]
+  },
+  {
+    "id": "security_finding", "category": "技術", "weight": 8,
+    "title": "脆弱性の指摘",
+    "text": "第三者から「{project}」に関する脆弱性の指摘が届きました。公表される前に対応が必要です。",
+    "conditions": { "minWeek": 12, "requiresActiveProject": true },
+    "choices": [
+      { "label": "最優先で修正する", "detail": "他を止めてでも塞ぐ",
+        "effects": [{ "type": "projectProgress", "value": -55 }, { "type": "projectQuality", "value": 8 }, { "type": "reputation", "value": 2 }] },
+      { "label": "次のリリースに含める", "detail": "進捗は守るが賭けになる",
+        "effects": [{ "type": "projectDebt", "value": 18 }, { "type": "reputation", "value": -4 }] }
+    ]
+  },
+  {
+    "id": "debt_eruption", "category": "技術", "weight": 9,
+    "title": "技術的負債の噴出",
+    "text": "積み上がった負債が原因で、些細な修正にも時間がかかるようになってきました。",
+    "conditions": { "minWeek": 20, "minCompanyDebt": 45 },
+    "choices": [
+      { "label": "リファクタリング週を設ける", "detail": "手を止めて返済する",
+        "effects": [{ "type": "companyDebt", "value": -18 }, { "type": "allFatigue", "value": 6 }] },
+      { "label": "外部に整理を委託する", "detail": "金で解決する",
+        "effects": [{ "type": "cash", "value": -2600000 }, { "type": "companyDebt", "value": -22 }] },
+      { "label": "今は目をつぶる", "detail": "止まらないが悪化する",
+        "effects": [{ "type": "companyDebt", "value": 8 }, { "type": "allSatisfaction", "value": -4 }] }
+    ]
+  },
+  {
+    "id": "poaching", "category": "社員", "weight": 10,
+    "title": "引き抜きの打診",
+    "text": "{employee} に競合他社から声がかかっているようです。",
+    "conditions": { "minWeek": 24, "requiresEmployee": true },
+    "choices": [
+      { "label": "昇給で引き止める", "detail": "固定費は増えるが、残ってもらう",
+        "effects": [{ "type": "employeeSalary", "value": 60000 }, { "type": "employeeSatisfaction", "value": 22 }] },
+      { "label": "仕事の面白さで応える", "detail": "金は使わない。効き目は人による",
+        "effects": [{ "type": "employeeSatisfaction", "value": 10 }] },
+      { "label": "本人の判断に任せる", "detail": "何もしない",
+        "effects": [{ "type": "employeeSatisfaction", "value": -12 }] }
+    ]
+  },
+  {
+    "id": "burnout_risk", "category": "社員", "weight": 11,
+    "title": "疲弊の兆候",
+    "text": "{employee} の様子がおかしいと、周囲から報告がありました。",
+    "conditions": { "minWeek": 10, "requiresEmployeeFatigueOver": 65 },
+    "choices": [
+      { "label": "1週間の休暇を出す", "detail": "戦力は減るが、回復させる",
+        "effects": [{ "type": "employeeFatigue", "value": -45 }, { "type": "employeeSatisfaction", "value": 14 }] },
+      { "label": "面談して負荷を調整する", "detail": "手軽だが効き目は限定的",
+        "effects": [{ "type": "employeeFatigue", "value": -15 }, { "type": "employeeSatisfaction", "value": 6 }] },
+      { "label": "繁忙期を乗り切ってもらう", "detail": "今は動かせない",
+        "effects": [{ "type": "employeeFatigue", "value": 10 }, { "type": "employeeSatisfaction", "value": -15 }] }
+    ]
+  },
+  {
+    "id": "raise_request", "category": "社員", "weight": 9,
+    "title": "昇給の要望",
+    "text": "{employee} から、待遇について相談したいと申し出がありました。",
+    "conditions": { "minWeek": 20, "requiresEmployee": true },
+    "choices": [
+      { "label": "要望どおり昇給する", "detail": "月給が上がる",
+        "effects": [{ "type": "employeeSalary", "value": 50000 }, { "type": "employeeSatisfaction", "value": 18 }] },
+      { "label": "一時金で報いる", "detail": "固定費は増やさない",
+        "effects": [{ "type": "cash", "value": -700000 }, { "type": "employeeSatisfaction", "value": 10 }] },
+      { "label": "次の評価まで待ってもらう", "detail": "何も払わない",
+        "effects": [{ "type": "employeeSatisfaction", "value": -14 }] }
+    ]
+  },
+  {
+    "id": "study_group", "category": "社員", "weight": 8,
+    "title": "社内勉強会の提案",
+    "text": "{employee} が、業務時間を使った社内勉強会を開きたいと言っています。",
+    "conditions": { "minWeek": 12, "requiresEmployee": true },
+    "choices": [
+      { "label": "業務時間で開催する", "detail": "その週は少し手が止まるが、全体が育つ",
+        "effects": [{ "type": "allExperience", "value": 45 }, { "type": "allSatisfaction", "value": 6 }] },
+      { "label": "費用を出して外部講師を呼ぶ", "detail": "効果は大きい",
+        "effects": [{ "type": "cash", "value": -900000 }, { "type": "allExperience", "value": 90 }, { "type": "allSatisfaction", "value": 8 }] },
+      { "label": "業務時間外でやってもらう", "detail": "コストはかからない",
+        "effects": [{ "type": "allSatisfaction", "value": -5 }] }
+    ]
+  },
+  {
+    "id": "young_breakthrough", "category": "社員", "weight": 7,
+    "title": "若手の急成長",
+    "text": "{employee} が、ここ数週で目を見張る成長を見せています。",
+    "conditions": { "minWeek": 16, "requiresEmployee": true },
+    "choices": [
+      { "label": "難しい仕事を任せる", "detail": "伸びるが、負荷もかかる",
+        "effects": [{ "type": "employeeExperience", "value": 200 }, { "type": "employeeFatigue", "value": 12 }] },
+      { "label": "きちんと評価を伝える", "detail": "手応えを与える",
+        "effects": [{ "type": "employeeExperience", "value": 90 }, { "type": "employeeSatisfaction", "value": 12 }] }
+    ]
+  },
+  {
+    "id": "team_conflict", "category": "社員", "weight": 7,
+    "title": "チーム内の対立",
+    "text": "設計方針をめぐって、メンバー間の意見が割れています。",
+    "conditions": { "minWeek": 14, "requiresActiveProject": true },
+    "choices": [
+      { "label": "社長が裁定する", "detail": "早く決まるが、しこりが残る",
+        "effects": [{ "type": "projectQuality", "value": 3 }, { "type": "teamSatisfaction", "value": -8 }] },
+      { "label": "時間を取って合意を作る", "detail": "納得は得られるが、進捗が遅れる",
+        "effects": [{ "type": "projectProgress", "value": -30 }, { "type": "teamSatisfaction", "value": 10 }] }
+    ]
+  },
+  {
+    "id": "referral_project", "category": "市場", "weight": 9,
+    "title": "紹介案件の打診",
+    "text": "取引先から、別の企業を紹介したいと連絡がありました。",
+    "conditions": { "minWeek": 16, "minReputation": 30 },
+    "choices": [
+      { "label": "打ち合わせに出向く", "detail": "評判と引き合いが増える",
+        "effects": [{ "type": "reputation", "value": 6 }, { "type": "cash", "value": -200000 }] },
+      { "label": "今は手一杯だと伝える", "detail": "機会を逃す",
+        "effects": [{ "type": "reputation", "value": -2 }] }
+    ]
+  },
+  {
+    "id": "cloud_price_hike", "category": "経営", "weight": 7,
+    "title": "クラウド費用の値上げ",
+    "text": "利用しているクラウド事業者から、料金改定の通知が届きました。",
+    "conditions": { "minWeek": 20 },
+    "choices": [
+      { "label": "そのまま受け入れる", "detail": "手間はかからない",
+        "effects": [{ "type": "cash", "value": -1200000 }] },
+      { "label": "構成を見直して圧縮する", "detail": "手間はかかるが安く済む",
+        "effects": [{ "type": "cash", "value": -300000 }, { "type": "allFatigue", "value": 7 }] }
+    ]
+  },
+  {
+    "id": "subsidy", "category": "経営", "weight": 6,
+    "title": "補助金の公募",
+    "text": "IT導入支援の補助金が公募されています。申請には手間がかかります。",
+    "conditions": { "minWeek": 12 },
+    "choices": [
+      { "label": "申請する", "detail": "書類作業に時間を取られるが、まとまった額が入る",
+        "effects": [{ "type": "cash", "value": 3200000 }, { "type": "allFatigue", "value": 8 }] },
+      { "label": "見送る", "detail": "本業に集中する",
+        "effects": [] }
+    ]
+  },
+  {
+    "id": "payment_delay", "category": "顧客", "weight": 7,
+    "title": "入金の遅延",
+    "text": "顧客から、支払いを1か月待ってほしいと連絡がありました。",
+    "conditions": { "minWeek": 18 },
+    "choices": [
+      { "label": "了承する", "detail": "資金繰りは苦しくなるが、関係は保てる",
+        "effects": [{ "type": "cash", "value": -1800000 }, { "type": "reputation", "value": 3 }] },
+      { "label": "期日どおりの支払いを求める", "detail": "資金は守るが、関係は冷える",
+        "effects": [{ "type": "reputation", "value": -3 }] }
+    ]
+  },
+  {
+    "id": "social_backlash", "category": "経営", "weight": 6,
+    "title": "SNSでの炎上",
+    "text": "退職者の投稿がきっかけで、労働環境について批判が集まっています。",
+    "conditions": { "minWeek": 24, "maxAverageSatisfaction": 62 },
+    "choices": [
+      { "label": "事実を認めて改善を約束する", "detail": "痛みを引き受ける",
+        "effects": [{ "type": "reputation", "value": -6 }, { "type": "allSatisfaction", "value": 10 }] },
+      { "label": "沈黙を守る", "detail": "そのうち収まると期待する",
+        "effects": [{ "type": "reputation", "value": -12 }, { "type": "allSatisfaction", "value": -5 }] }
+    ]
+  },
+  {
+    "id": "talent_market_heat", "category": "市場", "weight": 6,
+    "title": "採用市場の高騰",
+    "text": "同業他社の採用が活発化し、人材の相場が上がっています。",
+    "conditions": { "minWeek": 28 },
+    "choices": [
+      { "label": "全社的にベースアップする", "detail": "固定費は増えるが、流出を防ぐ",
+        "effects": [{ "type": "allSalary", "value": 25000 }, { "type": "allSatisfaction", "value": 12 }] },
+      { "label": "現状の待遇を維持する", "detail": "何もしない",
+        "effects": [{ "type": "allSatisfaction", "value": -8 }] }
+    ]
+  },
+  {
+    "id": "big_client_intro", "category": "市場", "weight": 5,
+    "title": "大手企業からの引き合い",
+    "text": "業界で名の知れた企業から、直接の問い合わせが入りました。",
+    "conditions": { "minWeek": 30, "minReputation": 55, "minCompanyLevel": 2 },
+    "choices": [
+      { "label": "全力で提案する", "detail": "準備に工数を割く。評判が大きく上がる",
+        "effects": [{ "type": "cash", "value": -1500000 }, { "type": "reputation", "value": 14 }, { "type": "allFatigue", "value": 6 }] },
+      { "label": "身の丈に合わないと辞退する", "detail": "無理はしない",
+        "effects": [{ "type": "reputation", "value": -3 }] }
+    ]
+  }
+]

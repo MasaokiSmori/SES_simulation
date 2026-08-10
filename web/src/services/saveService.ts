@@ -1,4 +1,6 @@
-import { MAX_COMPANY_LEVEL, MAX_LEVEL, type GameState } from '../game'
+import { CAREER, CASH_HISTORY_WEEKS, MAX_COMPANY_LEVEL, MAX_LEVEL, type GameState } from '../game'
+import { createRng } from './rngService'
+import { findEvent } from '../data/events'
 
 /**
  * セーブ／ロード。spec 11 に対応する。
@@ -9,7 +11,7 @@ import { MAX_COMPANY_LEVEL, MAX_LEVEL, type GameState } from '../game'
  * - ロード時に JSON構文・スキーマ・値域・参照ID を検証し、破損セーブは削除せず理由を返す
  */
 
-export const SAVE_SCHEMA_VERSION = 2
+export const SAVE_SCHEMA_VERSION = 7
 /** スロット0はオートセーブ専用。1以降が手動スロット。 */
 export const AUTOSAVE_SLOT = 0
 export const MANUAL_SLOTS = [1, 2, 3] as const
@@ -63,6 +65,67 @@ const storage = (): Storage | null => {
  * 新しいバージョンを足すときは、ここに `1: (save) => ...` の形で追加する。
  */
 const migrations: Record<number, (save: SaveGame) => SaveGame> = {
+  // v6 → v7: エンディング判定に使う統計を追加した。旧セーブは0から数え直す
+  6: (save) => ({
+    ...save,
+    state: {
+      ...save.state,
+      results: {
+        ...save.state.results,
+        overdueWeeks: save.state.results.overdueWeeks ?? 0,
+        resignations: save.state.results.resignations ?? 0,
+        overtimeWeeks: save.state.results.overtimeWeeks ?? 0,
+        peakEmployees: save.state.results.peakEmployees ?? save.state.employees.length,
+      },
+    },
+  }),
+  // v5 → v6: イベントを追加した。旧セーブは未発生の状態から再開する
+  5: (save) => ({
+    ...save,
+    state: { ...save.state, pendingEvent: save.state.pendingEvent ?? null, eventHistory: save.state.eventHistory ?? [] },
+  }),
+  // v4 → v5: 乱数状態をセーブへ含めるようにした。旧セーブは週から復元した種で継続する
+  4: (save) => ({
+    ...save,
+    state: { ...save.state, rng: save.state.rng ?? createRng(save.state.week * 7919 + 1) },
+  }),
+  // v3 → v4: キャリアアップ（専門職）を追加した
+  3: (save) => ({
+    ...save,
+    state: {
+      ...save.state,
+      employees: save.state.employees.map((employee) => ({ ...employee, specialty: employee.specialty ?? null })),
+    },
+  }),
+  // v2 → v3: 決着済み案件を保持せず集計へ畳み込むようにした。
+  // 旧セーブは決着済み案件を持っているので、そこから要約を復元してから取り除く。
+  2: (save) => {
+    const projects = save.state.projects ?? []
+    const settled = projects.filter((project) => project.status === 'completed' || project.status === 'failed')
+    return {
+      ...save,
+      state: {
+        ...save.state,
+        projects: projects.filter((project) => project.status !== 'completed' && project.status !== 'failed'),
+        results: {
+          overdueWeeks: 0,
+          resignations: 0,
+          overtimeWeeks: 0,
+          peakEmployees: save.state.employees.length,
+          delivered: settled.filter((project) => project.status === 'completed').length,
+          failed: settled.filter((project) => project.status === 'failed').length,
+          deliveredRevenue: settled
+            .filter((project) => project.status === 'completed')
+            .reduce((total, project) => total + Math.max(0, project.reward - project.upfrontPayment), 0),
+          penaltiesPaid: settled
+            .filter((project) => project.status === 'failed')
+            .reduce((total, project) => total + project.penalty, 0),
+        },
+        gameOutcome: save.state.gameOutcome ?? null,
+        cashHistory: (save.state.cashHistory ?? []).slice(-CASH_HISTORY_WEEKS),
+      },
+    }
+  },
   // v1 → v2: 満足度の「干され」判定に使う idleWeeks を追加した
   1: (save) => ({
     ...save,
@@ -96,15 +159,17 @@ const ROLES = ['engineer', 'sales', 'pm'] as const
 const PROJECT_STATUSES = ['offered', 'accepted', 'development', 'at_risk', 'completed', 'failed'] as const
 const DEVELOPMENT_POLICIES = ['speed', 'balanced', 'quality'] as const
 const OVERTIME_POLICIES = ['none', 'moderate', 'death_march'] as const
-const TRAINING_PROGRAMS = ['web', 'mobile', 'infrastructure', 'leadership'] as const
+const TRAINING_PROGRAMS = ['web', 'mobile', 'infrastructure', 'security', 'data', 'negotiation', 'management', 'leadership'] as const
 
 const isOneOf = <T extends readonly string[]>(value: unknown, values: T): value is T[number] =>
   typeof value === 'string' && (values as readonly string[]).includes(value)
 
-const validateSkills = (value: unknown, label: string): string | null => {
+const SPECIALTIES = ['web', 'mobile', 'infrastructure', 'security', 'data'] as const
+
+const validateSkills = (value: unknown, label: string, max = 100): string | null => {
   if (!isRecord(value)) return `${label} が壊れています`
-  for (const skill of ['web', 'mobile', 'infrastructure'] as const) {
-    if (!isInRange(value[skill], 0, 100)) return `${label}.${skill} が0〜100の数値ではありません`
+  for (const skill of SPECIALTIES) {
+    if (!isInRange(value[skill], 0, max)) return `${label}.${skill} が0〜${max}の数値ではありません`
   }
   return null
 }
@@ -128,7 +193,9 @@ const validateEmployee = (value: unknown, label: string): string | null => {
   if (!isFiniteNumber(value.experience) || value.experience < 0) return `${name} の経験値が不正です`
   if (!isFiniteNumber(value.salary) || value.salary < 0) return `${name} の給与が不正です`
   if (!isInRange(value.fatigue, 0, 100) || !isInRange(value.satisfaction, 0, 100)) return `${name} の疲労または満足度が不正です`
-  const skills = validateSkills(value.skills, `${name} のスキル`)
+  if (value.specialty !== null && !isOneOf(value.specialty, SPECIALTIES)) return `${name} の専門領域が不正です`
+  // 専門領域だけ上限が解放されるため、値域はキャリアアップ後の上限で見る
+  const skills = validateSkills(value.skills, `${name} のスキル`, CAREER.specialtySkillCap)
   if (skills) return skills
   if (!Array.isArray(value.traits) || value.traits.some((trait) => !isNonEmptyString(trait))) return `${name} の特性が不正です`
   if (value.assignedProjectId !== null && !isNonEmptyString(value.assignedProjectId)) return `${name} の配置先が不正です`
@@ -136,7 +203,8 @@ const validateEmployee = (value: unknown, label: string): string | null => {
 }
 
 const validateCandidate = (value: unknown): string | null => {
-  const employee = validateEmployee({ ...(isRecord(value) ? value : {}), assignedProjectId: null, training: null }, '採用候補')
+  // 採用候補は配置・研修・専門領域を持たない型なので、共通検証にかける前に補う
+  const employee = validateEmployee({ ...(isRecord(value) ? value : {}), assignedProjectId: null, training: null, specialty: null }, '採用候補')
   if (employee) return employee
   const candidate = value as Record<string, unknown>
   if (!isFiniteNumber(candidate.joiningBonus) || candidate.joiningBonus < 0 || !isFiniteNumber(candidate.hiringFee) || candidate.hiringFee < 0) {
@@ -179,6 +247,18 @@ const validateState = (value: unknown): string | null => {
   const companyNumbers = state as Record<string, number>
   if (companyNumbers.totalRevenue < 0 || companyNumbers.totalExpense < 0 || !isInRange(state.reputation, 0, 100) || !isInRange(state.technicalDebt, 0, 100) || !isInteger(state.lastSalesWeek) || companyNumbers.lastSalesWeek < 0 || companyNumbers.lastSalesWeek > companyNumbers.week || !isInteger(state.marketBatch) || companyNumbers.marketBatch < 1) return '会社ステータスが範囲外です'
   if (state.gameOverReason !== null && typeof state.gameOverReason !== 'string') return 'ゲーム終了理由が不正です'
+
+  // イベントは未知のIDを読み込むと選択肢が引けなくなるため、存在するものだけを許す
+  if (!Array.isArray(state.eventHistory) || state.eventHistory.some((id) => typeof id !== 'string')) {
+    return 'イベント履歴が壊れています'
+  }
+  if (state.pendingEvent !== null) {
+    const pending: unknown = state.pendingEvent
+    if (!isRecord(pending) || !isNonEmptyString(pending.eventId) || findEvent(pending.eventId) === undefined) {
+      return '発生中のイベントが不正です'
+    }
+    if (!isNonEmptyString(pending.text)) return '発生中のイベントの本文がありません'
+  }
 
   const arrays = ['employees', 'offers', 'projects', 'candidates', 'cashHistory', 'logs'] as const
   for (const key of arrays) {

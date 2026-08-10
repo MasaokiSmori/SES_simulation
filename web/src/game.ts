@@ -1,4 +1,16 @@
 import { projectTemplates } from './data/projects'
+import { createRng, roller, type Rng } from './services/rngService'
+import { findEvent, gameEvents, type EventEffect, type GameEventDefinition } from './data/events'
+import { ENDINGS, findEnding, type EndingId, type EndingSummary } from './data/endings'
+
+export { ENDINGS, findEnding } from './data/endings'
+export type { EndingId, EndingDefinition, EndingSummary } from './data/endings'
+
+export { gameEvents, findEvent, EVENT_EFFECT_TYPES } from './data/events'
+export type { EventEffect, EventEffectType, EventChoice, EventConditions, GameEventDefinition } from './data/events'
+
+export { createRng, createSeed, nextRandom, roller } from './services/rngService'
+export type { Rng } from './services/rngService'
 import { companyLevelDefinition, MAX_COMPANY_LEVEL } from './data/companyLevels'
 import type { CompanyLevelDefinition } from './data/companyLevels'
 
@@ -113,6 +125,39 @@ export type PolicyEffect = {
   fatigue: number
 }
 
+/**
+ * PM の効果。単なる進捗の微増ではなく、大型案件の前提条件として機能させる。
+ * 補正だけだと「PMを雇うよりエンジニアを増やすほうが3倍効く」ため、
+ * 常にエンジニア優先が最適解になっていた（計測で確認）。
+ */
+export const PM_EFFECTS = {
+  /** 進捗補正は 1 + レベル×progressPerLevel（上限 maxProgressBonus） */
+  progressPerLevel: 0.06,
+  maxProgressBonus: 0.3,
+  /** 案件負債の増加を軽減する割合 */
+  debtReduction: 0.3,
+  /** 担当チームの疲労増加を毎週この量×レベルだけ和らげる */
+  fatigueReliefPerLevel: 0.6,
+  /** 納期超過時の追加費用・品質低下・顧客満足低下を軽減する割合 */
+  delayMitigation: 0.4,
+  /** これ以上の推奨人数を持つ案件は、PM不在だと統率が取れず効率が落ちる */
+  requiredFromRecommendedPeople: 4,
+  /** PM不在時にかかる効率係数 */
+  missingPmPenalty: 0.75,
+} as const
+
+/** その案件がPMを必要とする規模か。 */
+export const requiresProjectManager = (project: Pick<Project, 'recommendedPeople'>) =>
+  project.recommendedPeople >= PM_EFFECTS.requiredFromRecommendedPeople
+
+/** PM配置による進捗補正。 */
+export const pmProgressModifier = (pmLevel: number) =>
+  1 + Math.min(pmLevel * PM_EFFECTS.progressPerLevel, PM_EFFECTS.maxProgressBonus)
+
+/** PM不在による効率低下。大型案件でのみ効く。 */
+export const missingPmModifier = (project: Pick<Project, 'recommendedPeople'>, pmLevel: number) =>
+  requiresProjectManager(project) && pmLevel === 0 ? PM_EFFECTS.missingPmPenalty : 1
+
 /** 品質が毎週 目標値へ近づく割合。 */
 export const QUALITY_CONVERGENCE_RATE = 0.25
 
@@ -157,7 +202,84 @@ export const combinedPolicyEffect = (policy: DevelopmentPolicy, overtime: Overti
   }
 }
 
-export type Skills = Record<'web' | 'mobile' | 'infrastructure', number>
+/**
+ * 技術スキル。案件の `requiredSkills` と突き合わせて適合度を出す。
+ * security / data は高単価帯（金融・公共・基幹連携・データ基盤）の専門性を表し、
+ * 汎用エンジニアのまま上位帯へ進めないようにする役割を持つ。
+ */
+export type Skills = Record<'web' | 'mobile' | 'infrastructure' | 'security' | 'data', number>
+
+export const SKILL_KEYS: (keyof Skills)[] = ['web', 'mobile', 'infrastructure', 'security', 'data']
+
+/** 専門職として名乗る領域。キャリアアップで1つだけ選ぶ。 */
+export type Specialty = keyof Skills
+
+/**
+ * キャリアアップ（専門職化）。プレイヤーが手動で選ぶ不可逆な決定。
+ *
+ * 到達したエンジニアを専門職に固定すると、その領域のスキル上限が解放され、
+ * 専門を要求する案件では顧客へ上乗せ請求できる。代わりに給与が恒久的に上がる。
+ */
+export const CAREER = {
+  requiredSkill: 95,
+  requiredLevel: 4,
+  /** 昇格時にその領域へ加算される値 */
+  skillBonus: 15,
+  /** 専門領域だけ通常の100を超えられる */
+  specialtySkillCap: 115,
+  /** 昇給率 */
+  salaryRaise: 0.2,
+  /** 昇格時に支払う一時費用（月給の何か月分か） */
+  promotionCostMonths: 3,
+  /**
+   * 専門を要求する案件に専門職が参画していれば上乗せされる検収報酬。
+   * 人数では積み上がらない。頭数を並べるほど得になると、専門職を量産するのが常に最適になる。
+   */
+  rewardPremium: 0.15,
+} as const
+
+/** 昇格に必要な一時費用。給与に比例させ、上位人材ほど高くつくようにする。 */
+export const promotionCost = (employee: Pick<Employee, 'salary'>) =>
+  employee.salary * CAREER.promotionCostMonths
+
+/** 現在の会社レベルで抱えられる専門職の上限。 */
+export const specialistCapacity = (companyLevel: number) => companyLevelDefinition(companyLevel).specialistCapacity
+
+/** すでに専門職になっている社員数。 */
+export const specialistCount = (state: Pick<GameState, 'employees'>) =>
+  state.employees.filter((employee) => employee.specialty !== null).length
+
+export const SKILL_TITLES: Record<Specialty, string> = {
+  web: 'Web', mobile: 'モバイル', infrastructure: 'インフラ', security: 'セキュリティ', data: 'データ',
+}
+
+export const SPECIALTY_TITLES: Record<Specialty, string> = {
+  web: 'Webエンジニア',
+  mobile: 'モバイルエンジニア',
+  infrastructure: 'インフラエンジニア',
+  security: 'セキュリティエンジニア',
+  data: 'データエンジニア',
+}
+
+/** そのスキルの上限。専門領域だけ解放される。 */
+export const skillCeiling = (employee: Pick<Employee, 'specialty'>, skill: keyof Skills) =>
+  employee.specialty === skill ? CAREER.specialtySkillCap : 100
+
+/** キャリアアップできる領域。条件を満たし、まだ専門職になっていないエンジニアだけ。 */
+export const availableSpecialties = (employee: Employee): Specialty[] => {
+  if (employee.role !== 'engineer' || employee.specialty !== null) return []
+  if (employee.level < CAREER.requiredLevel) return []
+  return SKILL_KEYS.filter((skill) => employee.skills[skill] >= CAREER.requiredSkill)
+}
+
+/**
+ * 案件へ参画している専門職による検収報酬の上乗せ率。
+ * その案件が要求している領域の専門職だけが対象になる。
+ */
+export const specialistPremium = (assigned: Employee[], project: Pick<Project, 'requiredSkills'>): number =>
+  assigned.some((employee) => employee.specialty !== null && project.requiredSkills[employee.specialty] > 0)
+    ? CAREER.rewardPremium
+    : 0
 
 /** 受講中の研修。残り週数が0になった週末に効果が確定する。 */
 export type Training = {
@@ -180,9 +302,11 @@ export type Employee = {
   training: Training | null
   /** 連続で仕事が無い週数。長く干されると満足度が下がる。 */
   idleWeeks: number
+  /** キャリアアップで固定した専門領域。null は未昇格。 */
+  specialty: Specialty | null
 }
 
-export type Candidate = Omit<Employee, 'assignedProjectId' | 'training' | 'idleWeeks'> & {
+export type Candidate = Omit<Employee, 'assignedProjectId' | 'training' | 'idleWeeks' | 'specialty'> & {
   joiningBonus: number
   hiringFee: number
 }
@@ -210,9 +334,11 @@ export const EXPERIENCE_PER_WEEK: Record<DevelopmentPolicy, number> = {
 export const ON_THE_JOB_SKILL_GAIN = 0.8
 export const ON_THE_JOB_SKILL_CAP_OVER_REQUIREMENT = 10
 
-export type TrainingProgram = 'web' | 'mobile' | 'infrastructure' | 'leadership'
+export type TrainingProgram = 'web' | 'mobile' | 'infrastructure' | 'security' | 'data' | 'negotiation' | 'management' | 'leadership'
 
 export type TrainingProgramDefinition = {
+  /** 受講できる職種。スキルが成果に効かない職種へ無駄な投資をさせないための制限。 */
+  roles: readonly Role[]
   cost: number
   weeks: number
   skill: keyof Skills | null
@@ -220,12 +346,29 @@ export type TrainingProgramDefinition = {
   experienceGain: number
 }
 
+/**
+ * 研修プログラム。職種ごとに「成果へ効くステータス」が違うため、受講先も分ける。
+ * - エンジニア: スキルが進捗と品質の両方に効くのでスキル研修
+ * - 営業 / PM: スキルは成果に使われずレベルだけが効くので、経験値を伸ばす研修
+ */
 export const TRAINING_PROGRAMS: Record<TrainingProgram, TrainingProgramDefinition> = {
-  web: { cost: 300_000, weeks: 2, skill: 'web', skillGain: 12, experienceGain: 20 },
-  mobile: { cost: 300_000, weeks: 2, skill: 'mobile', skillGain: 12, experienceGain: 20 },
-  infrastructure: { cost: 300_000, weeks: 2, skill: 'infrastructure', skillGain: 12, experienceGain: 20 },
-  leadership: { cost: 800_000, weeks: 3, skill: null, skillGain: 0, experienceGain: 120 },
+  web: { roles: ['engineer'], cost: 300_000, weeks: 2, skill: 'web', skillGain: 12, experienceGain: 20 },
+  mobile: { roles: ['engineer'], cost: 300_000, weeks: 2, skill: 'mobile', skillGain: 12, experienceGain: 20 },
+  infrastructure: { roles: ['engineer'], cost: 300_000, weeks: 2, skill: 'infrastructure', skillGain: 12, experienceGain: 20 },
+  // 専門研修は汎用スキルより高価。高単価帯へ進むための投資として位置づける
+  security: { roles: ['engineer'], cost: 480_000, weeks: 3, skill: 'security', skillGain: 14, experienceGain: 30 },
+  data: { roles: ['engineer'], cost: 480_000, weeks: 3, skill: 'data', skillGain: 14, experienceGain: 30 },
+  negotiation: { roles: ['sales'], cost: 400_000, weeks: 2, skill: null, skillGain: 0, experienceGain: 60 },
+  management: { roles: ['pm'], cost: 400_000, weeks: 2, skill: null, skillGain: 0, experienceGain: 60 },
+  leadership: { roles: ['engineer', 'sales', 'pm'], cost: 800_000, weeks: 3, skill: null, skillGain: 0, experienceGain: 120 },
 }
+
+/** その社員が受講できる研修。 */
+export const availableTrainingPrograms = (role: Role): TrainingProgram[] =>
+  (Object.keys(TRAINING_PROGRAMS) as TrainingProgram[]).filter((program) => TRAINING_PROGRAMS[program].roles.includes(role))
+
+/** 営業活動1回で営業が得る経験値。案件で稼働するエンジニアと同水準にしてある。 */
+export const EXPERIENCE_PER_SALES_ACTIVITY = 8
 
 export type Project = {
   id: string
@@ -260,6 +403,123 @@ export type ProjectTemplate = Omit<
   minReputation: number
 }
 
+/**
+ * 終了時のリザルト（production.md 9章）。決着した状態から算出する。
+ */
+export const endingSummary = (state: GameState): EndingSummary => {
+  const totalProfit = state.totalRevenue - state.totalExpense
+  const employees = state.employees.length
+  return {
+    weeks: Math.min(state.week - 1, 144),
+    cash: state.cash,
+    totalRevenue: state.totalRevenue,
+    totalProfit,
+    profitRate: state.totalRevenue > 0 ? totalProfit / state.totalRevenue : 0,
+    peakEmployees: state.results.peakEmployees,
+    employees,
+    delivered: state.results.delivered,
+    failed: state.results.failed,
+    overdueWeeks: state.results.overdueWeeks,
+    resignations: state.results.resignations,
+    overtimeWeeks: state.results.overtimeWeeks,
+    averageSatisfaction: employees === 0
+      ? 0
+      : Math.round(state.employees.reduce((total, employee) => total + employee.satisfaction, 0) / employees),
+    reputation: state.reputation,
+    technicalDebt: Math.round(state.technicalDebt),
+    companyLevel: state.companyLevel,
+    specialists: state.employees.filter((employee) => employee.specialty !== null).length,
+    score: 0,
+  }
+}
+
+/**
+ * 総合スコア。利益だけでなく、人と信頼をどれだけ守れたかを含める。
+ * 「稼いだが人が去った」経営が最高評価にならないようにする。
+ */
+export const endingScore = (summary: EndingSummary): number => Math.max(0, Math.round(
+  summary.totalProfit / 1_000_000 * 3
+  + summary.delivered * 12
+  + summary.reputation * 8
+  + summary.averageSatisfaction * 6
+  + summary.companyLevel * 120
+  + summary.specialists * 40
+  - summary.failed * 90
+  - summary.resignations * 60
+  - summary.overdueWeeks * 6
+  - summary.technicalDebt * 4,
+))
+
+/** 決着した状態からエンディングを決める。上から順に評価し、最初に一致したものを採る（spec 12）。 */
+export const resolveEnding = (state: GameState): { id: EndingId; summary: EndingSummary } => {
+  const base = endingSummary(state)
+  const summary = { ...base, score: endingScore(base) }
+  if (state.gameOutcome === 'bankrupt') return { id: 'bankrupt', summary }
+  if (state.gameOutcome === 'collapsed') return { id: 'collapsed', summary }
+  const matched = ENDINGS.find((ending) => ending.matches(summary))
+  return { id: matched?.id ?? 'standard', summary }
+}
+
+/** SNSなどへ貼れる共有テキスト（production.md 9.1）。 */
+export const shareText = (state: GameState): string => {
+  const { id, summary } = resolveEnding(state)
+  const ending = findEnding(id)
+  return [
+    `創業3年で売上 ${formatYen(summary.totalRevenue)}。`,
+    `納品 ${summary.delivered}件 / 失敗 ${summary.failed}件 / 退職 ${summary.resignations}人。`,
+    '',
+    `会社タイプ：「${ending.label}」`,
+    `総合スコア ${summary.score.toLocaleString()}`,
+    '',
+    '#DevCompany',
+  ].join('\n')
+}
+
+/** 発生中のイベント。対象は抽選時に確定させ、選択肢を解決するまで保持する。 */
+export type PendingEvent = {
+  eventId: string
+  targetProjectId: string | null
+  targetEmployeeId: string | null
+  /** 対象名を埋め込んだ本文。解決時まで表示に使う */
+  text: string
+}
+
+/** 1週あたりのイベント発生率。 */
+export const EVENT_CHANCE_PER_WEEK = 0.16
+/** 直近この件数のイベントは再抽選の対象から外し、同じ話が続かないようにする。 */
+export const EVENT_HISTORY_COOLDOWN = 4
+
+/** ゲームの決着。見た目と文言を分けるため、理由文とは別に種別を持つ。 */
+export type GameOutcome = 'completed' | 'bankrupt' | 'collapsed'
+
+/**
+ * 決着した案件の集計。決着済みの案件そのものは保持せず、ここへ畳み込む。
+ * セーブの7割が決着済み案件で占められていたため、要約だけを残す。
+ */
+export type ProjectResults = {
+  delivered: number
+  failed: number
+  /** 納品で得た検収売上の累計 */
+  deliveredRevenue: number
+  /** 失敗で支払った違約金の累計 */
+  penaltiesPaid: number
+  /** 納期を超過したまま週を越した回数。炎上の度合いを表す */
+  overdueWeeks: number
+  /** 自主退職した社員の数（解雇は含めない） */
+  resignations: number
+  /** 残業させた週の延べ数。ブラック度の指標 */
+  overtimeWeeks: number
+  /** 在籍が最も多かったときの人数 */
+  peakEmployees: number
+}
+
+/** 現金推移として保持する週数。増減の方向が読めれば十分なので直近だけを残す。 */
+export const CASH_HISTORY_WEEKS = 12
+
+/** 解雇時に支払う退職金の月数。自然退職との非対称をなくすための費用。 */
+export const SEVERANCE_MONTHS = 2
+export const severancePay = (employee: Employee) => employee.salary * SEVERANCE_MONTHS
+
 export type GameState = {
   week: number
   cash: number
@@ -276,7 +536,15 @@ export type GameState = {
   lastSalesWeek: number
   marketBatch: number
   logs: string[]
+  /** 乱数の状態。セーブに含めることで、ロード後も同じ系列が続く（spec 2.1 / 11） */
+  rng: Rng
+  /** 未決のイベント。これがある間は週送りできない（spec 6） */
+  pendingEvent: PendingEvent | null
+  /** 発生したイベントのID履歴。同じイベントの連続を避けるのに使う */
+  eventHistory: string[]
+  results: ProjectResults
   gameOverReason: string | null
+  gameOutcome: GameOutcome | null
 }
 
 export const CLOUD_COST_PER_ACTIVE_PROJECT = 10_000
@@ -314,7 +582,7 @@ export const availableTemplates = (companyLevel: number, reputation = 100): Proj
     : projectTemplates.filter((template) => template.minCompanyLevel <= companyLevel && reputation >= template.minReputation)
 }
 
-const createSalesOffers = (state: GameState, salesPeople: Employee[]): Project[] => {
+const createSalesOffers = (state: GameState, salesPeople: Employee[]): { offers: Project[]; rng: Rng } => {
   const totalLevel = salesPeople.reduce((total, employee) => total + employee.level, 0)
   const reputation = reputationEffect(state.reputation)
   const negotiationBonus = salesPeople
@@ -325,37 +593,29 @@ const createSalesOffers = (state: GameState, salesPeople: Employee[]): Project[]
   const upfrontMultiplier = (1 + totalLevel * 0.015 + negotiationBonus * 0.5) * reputation.upfrontMultiplier
   const catalogue = availableTemplates(state.companyLevel, state.reputation)
 
-  return Array.from({ length: offerCount }, (_, index) => {
-    const template = catalogue[(state.marketBatch + index) % catalogue.length]
+  // 帯の中からシャッフルして選ぶ。足りない分は重複を許して補い、その場合は紹介案件として出す
+  const roll = roller(state.rng)
+  const shuffled = roll.shuffle(catalogue)
+  const offers = Array.from({ length: offerCount }, (_, index) => {
+    const fromShuffle = index < shuffled.length
+    const template = fromShuffle ? shuffled[index] : roll.pick(catalogue)
     const offer = createOffer(template, state.marketBatch * 10 + index + 1)
-    const variation = 1 + ((index % 3) - 1) * 0.04
+    // 同じ案件でも条件は毎回ぶれる
+    const variation = roll.between(0.9, 1.12)
     return {
       ...offer,
-      name: index >= catalogue.length ? `${offer.name}（紹介案件）` : offer.name,
+      name: fromShuffle ? offer.name : `${offer.name}（紹介案件）`,
       reward: Math.round(offer.reward * rewardMultiplier * variation),
       upfrontPayment: Math.round(offer.upfrontPayment * upfrontMultiplier * variation),
     }
   })
+  return { offers, rng: roll.state() }
 }
 
 /**
  * 決定性を保ったまま候補者に散らばりを与えるための擬似乱数。
  * spec 2.1 が求める `RngService` が入るまでの暫定実装で、同じ seed からは常に同じ値を返す。
  */
-/** 文字列IDから安定した数値を作る。決定的な抽選のシードに使う。 */
-const hashCode = (value: string): number => {
-  let hash = 0
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0
-  }
-  return Math.abs(hash)
-}
-
-const pseudoRandom = (seed: number): number => {
-  const value = Math.sin(seed * 12.9898) * 43758.5453
-  return value - Math.floor(value)
-}
-
 const CANDIDATE_FAMILY_NAMES = ['小林', '渡辺', '山本', '中村', '斎藤', '藤井', '岡田', '長谷川', '村上', '大野', '三浦', '福田']
 const CANDIDATE_GIVEN_NAMES = ['陽介', '彩', '直人', '智子', '拓海', '美穂', '涼', '悠真', '結衣', '健太', '真司', '香織']
 const CANDIDATE_TRAITS = ['新技術好き', 'メンター', '交渉上手', '高速実装', '完璧主義', '火消し屋', 'レガシー職人', 'ムードメーカー']
@@ -364,28 +624,30 @@ const CANDIDATE_TRAITS = ['新技術好き', 'メンター', '交渉上手', '�
  * 会社レベルに応じた採用候補を生成する。
  * レベルが上がるほど候補のレベル・スキルが高くなるが、要求給与と一時金も上がる。
  */
-const createCandidates = (companyLevel: number, batch: number, reputation: number): Candidate[] =>
-  Array.from({ length: 3 }, (_, index) => {
-    const seed = batch * 17 + index * 5
-    const roleRoll = pseudoRandom(seed)
+const createCandidates = (companyLevel: number, batch: number, reputation: number, rng: Rng): { candidates: Candidate[]; rng: Rng } => {
+  const roll = roller(rng)
+  const candidates = Array.from({ length: 3 }, (_, index) => {
+    const roleRoll = roll.next()
     const role: Role = roleRoll < 0.6 ? 'engineer' : roleRoll < 0.8 ? 'sales' : 'pm'
-    const level = Math.round(clamp(1 + companyLevel * 0.55 + pseudoRandom(seed + 1) * 1.7, 1, MAX_LEVEL))
-    // スキルの重心をずらして、Web寄り・インフラ寄り・モバイル寄りの人材を作り分ける
-    const focus = pseudoRandom(seed + 2)
+    const level = Math.round(clamp(1 + companyLevel * 0.55 + roll.next() * 1.7, 1, MAX_LEVEL))
+    const focus = roll.next()
     const base = 24 + companyLevel * 8 + level * 6 + reputationEffect(reputation).candidateSkillBonus
-    const spread = (weight: number) => Math.round(clamp(base * weight + pseudoRandom(seed + 3 + weight) * 14, 0, 96))
+    const spread = (weight: number) => Math.round(clamp(base * weight + roll.next() * 14, 0, 96))
+    // 重心をずらして Web寄り・インフラ寄り・モバイル寄り・専門寄りの人材を作り分ける
     const skills: Skills = role === 'sales'
-      ? { web: 0, mobile: 0, infrastructure: 0 }
+      ? { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }
       : {
-        web: spread(focus < 0.45 ? 1.35 : focus < 0.8 ? 0.55 : 0.8),
-        mobile: spread(focus < 0.45 ? 0.45 : focus < 0.8 ? 0.4 : 1.3),
-        infrastructure: spread(focus < 0.45 ? 0.5 : focus < 0.8 ? 1.35 : 0.45),
+        web: spread(focus < 0.35 ? 1.35 : focus < 0.6 ? 0.55 : focus < 0.8 ? 0.8 : 0.6),
+        mobile: spread(focus < 0.35 ? 0.45 : focus < 0.6 ? 0.4 : focus < 0.8 ? 1.3 : 0.35),
+        infrastructure: spread(focus < 0.35 ? 0.5 : focus < 0.6 ? 1.35 : focus < 0.8 ? 0.45 : 0.7),
+        security: spread(focus < 0.8 ? 0.4 : 1.25),
+        data: spread(focus < 0.8 ? 0.35 : 1.15),
       }
-    const salary = Math.round((250_000 + level * 72_000 + companyLevel * 18_000 + pseudoRandom(seed + 4) * 60_000) / 10_000) * 10_000
+    const salary = Math.round((250_000 + level * 72_000 + companyLevel * 18_000 + roll.next() * 60_000) / 10_000) * 10_000
 
     return {
       id: `candidate-${batch}-${index}`,
-      name: `${CANDIDATE_FAMILY_NAMES[(seed * 3 + index) % CANDIDATE_FAMILY_NAMES.length]} ${CANDIDATE_GIVEN_NAMES[(seed * 7 + index * 3) % CANDIDATE_GIVEN_NAMES.length]}`,
+      name: `${roll.pick(CANDIDATE_FAMILY_NAMES)} ${roll.pick(CANDIDATE_GIVEN_NAMES)}`,
       role,
       level,
       experience: 0,
@@ -393,13 +655,37 @@ const createCandidates = (companyLevel: number, batch: number, reputation: numbe
       fatigue: 0,
       satisfaction: 70,
       skills,
-      traits: [CANDIDATE_TRAITS[(seed + index) % CANDIDATE_TRAITS.length]],
+      traits: [roll.pick(CANDIDATE_TRAITS)],
       joiningBonus: Math.round(salary * 0.5 / 10_000) * 10_000,
       hiringFee: Math.round(salary * 0.35 / 10_000) * 10_000,
     }
   })
+  return { candidates, rng: roll.state() }
+}
 
-export const createInitialState = (): GameState => ({
+/**
+ * 新規ゲームの状態。`seed` を渡すと同じ盤面を再現できる（テストと再現報告のため）。
+ * 実際のプレイでは `createSeed()` を渡し、周回ごとに違う展開になるようにする。
+ */
+export const DEFAULT_SEED = 1
+
+export const createInitialState = (seed: number = DEFAULT_SEED): GameState => {
+  const startingRng = createRng(seed)
+  // 初期案件もシードから選ぶ。ここを固定にすると、周回の入り口が毎回同じになる
+  const openingRoll = roller(startingRng)
+  const openingOffers = openingRoll.shuffle(availableTemplates(1, 20))
+    .slice(0, 5)
+    .map((template, index) => {
+      const offer = createOffer(template, index)
+      const variation = openingRoll.between(0.92, 1.1)
+      return {
+        ...offer,
+        reward: Math.round(offer.reward * variation),
+        upfrontPayment: Math.round(offer.upfrontPayment * variation),
+      }
+    })
+  const initial = createCandidates(1, 1, 20, openingRoll.state())
+  return {
   week: 1,
   cash: 20_000_000,
   totalRevenue: 0,
@@ -408,26 +694,38 @@ export const createInitialState = (): GameState => ({
   technicalDebt: 0,
   companyLevel: 1,
   employees: [
-    { id: 'emp-001', name: '佐藤 拓也', role: 'engineer', level: 3, salary: 420_000, fatigue: 0, satisfaction: 70, skills: { web: 70, mobile: 30, infrastructure: 45 }, traits: ['高速実装'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-002', name: '田中 美咲', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 70, skills: { web: 55, mobile: 45, infrastructure: 25 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-003', name: '鈴木 健', role: 'engineer', level: 2, salary: 350_000, fatigue: 0, satisfaction: 70, skills: { web: 35, mobile: 20, infrastructure: 65 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-004', name: '高橋 玲奈', role: 'sales', level: 2, salary: 340_000, fatigue: 0, satisfaction: 70, skills: { web: 0, mobile: 0, infrastructure: 0 }, traits: ['ムードメーカー'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-005', name: '山田 翔', role: 'engineer', level: 3, salary: 440_000, fatigue: 0, satisfaction: 72, skills: { web: 78, mobile: 35, infrastructure: 30 }, traits: ['メンター'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-006', name: '中島 海', role: 'engineer', level: 2, salary: 370_000, fatigue: 0, satisfaction: 69, skills: { web: 30, mobile: 20, infrastructure: 72 }, traits: ['レガシー職人'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-007', name: '伊藤 真央', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 74, skills: { web: 42, mobile: 68, infrastructure: 25 }, traits: ['新技術好き'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-008', name: '加藤 恒一', role: 'sales', level: 3, salary: 410_000, fatigue: 0, satisfaction: 71, skills: { web: 0, mobile: 0, infrastructure: 0 }, traits: ['交渉上手'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-009', name: '森田 恒一', role: 'pm', level: 3, salary: 490_000, fatigue: 0, satisfaction: 70, skills: { web: 45, mobile: 25, infrastructure: 40 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
-    { id: 'emp-010', name: '吉田 紗季', role: 'pm', level: 2, salary: 430_000, fatigue: 0, satisfaction: 73, skills: { web: 50, mobile: 35, infrastructure: 30 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0 },
+    { id: 'emp-001', name: '佐藤 拓也', role: 'engineer', level: 3, salary: 420_000, fatigue: 0, satisfaction: 70, skills: { web: 70, mobile: 30, infrastructure: 45, security: 25, data: 20 }, traits: ['高速実装'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-002', name: '田中 美咲', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 70, skills: { web: 55, mobile: 45, infrastructure: 25, security: 20, data: 15 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-003', name: '鈴木 健', role: 'engineer', level: 2, salary: 350_000, fatigue: 0, satisfaction: 70, skills: { web: 35, mobile: 20, infrastructure: 65, security: 40, data: 25 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-004', name: '高橋 玲奈', role: 'sales', level: 2, salary: 340_000, fatigue: 0, satisfaction: 70, skills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }, traits: ['ムードメーカー'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-005', name: '山田 翔', role: 'engineer', level: 3, salary: 440_000, fatigue: 0, satisfaction: 72, skills: { web: 78, mobile: 35, infrastructure: 30, security: 30, data: 35 }, traits: ['メンター'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-006', name: '中島 海', role: 'engineer', level: 2, salary: 370_000, fatigue: 0, satisfaction: 69, skills: { web: 30, mobile: 20, infrastructure: 72, security: 45, data: 20 }, traits: ['レガシー職人'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-007', name: '伊藤 真央', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 74, skills: { web: 42, mobile: 68, infrastructure: 25, security: 20, data: 30 }, traits: ['新技術好き'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-008', name: '加藤 恒一', role: 'sales', level: 3, salary: 410_000, fatigue: 0, satisfaction: 71, skills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }, traits: ['交渉上手'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-009', name: '森田 恒一', role: 'pm', level: 3, salary: 490_000, fatigue: 0, satisfaction: 70, skills: { web: 45, mobile: 25, infrastructure: 40, security: 30, data: 25 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-010', name: '吉田 紗季', role: 'pm', level: 2, salary: 430_000, fatigue: 0, satisfaction: 73, skills: { web: 50, mobile: 35, infrastructure: 30, security: 25, data: 30 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
   ],
-  offers: availableTemplates(1, 20).map(createOffer),
+  offers: openingOffers,
   projects: [],
-  candidates: createCandidates(1, 1, 20),
+  candidates: initial.candidates,
+  rng: initial.rng,
   cashHistory: [20_000_000],
+  results: { delivered: 0, failed: 0, deliveredRevenue: 0, penaltiesPaid: 0, overdueWeeks: 0, resignations: 0, overtimeWeeks: 0, peakEmployees: 10 },
   lastSalesWeek: 0,
   marketBatch: 1,
   logs: ['創業しました。案件を選び、エンジニアを配置してください。'],
   gameOverReason: null,
-})
+  gameOutcome: null,
+  pendingEvent: null,
+  eventHistory: [],
+  }
+}
+
+/**
+ * 決着後は盤面を触れなくする。倒産や完走のあとに受注・採用・研修ができてしまうと、
+ * リザルトが指している数字と実際の状態がずれていく。
+ */
+export const isGameOver = (state: GameState): boolean => state.gameOverReason !== null
 
 const addLog = (state: GameState, message: string) => [message, ...state.logs].slice(0, 12)
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -441,6 +739,8 @@ export const isProjectClosed = (project: Project): boolean =>
   project.status === 'completed' || project.status === 'failed'
 
 export const acceptProject = (state: GameState, projectId: string): GameState => {
+  if (isGameOver(state)) return state
+
   const offer = state.offers.find((project) => project.id === projectId)
   if (!offer) return state
 
@@ -449,7 +749,6 @@ export const acceptProject = (state: GameState, projectId: string): GameState =>
     ...state,
     cash: state.cash + project.upfrontPayment,
     totalRevenue: state.totalRevenue + project.upfrontPayment,
-    cashHistory: [...state.cashHistory, state.cash + project.upfrontPayment],
     offers: state.offers.filter((candidate) => candidate.id !== projectId),
     projects: [...state.projects, project],
     logs: addLog(state, `「${project.name}」を受注。着手金 ${formatYen(project.upfrontPayment)} を受領。`),
@@ -457,6 +756,8 @@ export const acceptProject = (state: GameState, projectId: string): GameState =>
 }
 
 export const assignEmployee = (state: GameState, projectId: string, employeeId: string): GameState => {
+  if (isGameOver(state)) return state
+
   const project = state.projects.find((candidate) => candidate.id === projectId)
   const employee = state.employees.find((candidate) => candidate.id === employeeId)
   // spec 4.3: 完了・失敗した案件には新規配置できない。研修中の社員も配置対象にしない
@@ -470,6 +771,7 @@ export const assignEmployee = (state: GameState, projectId: string, employeeId: 
 }
 
 const updateProject = (state: GameState, projectId: string, patch: Partial<Project>): GameState => {
+  if (isGameOver(state)) return state
   const project = state.projects.find((candidate) => candidate.id === projectId)
   if (!project || isProjectClosed(project)) return state
 
@@ -486,35 +788,42 @@ export const setProjectOvertime = (state: GameState, projectId: string, overtime
   updateProject(state, projectId, { overtime })
 
 export const searchProjects = (state: GameState): GameState => {
+  if (isGameOver(state)) return state
+
   if (state.lastSalesWeek === state.week) return state
   const salesPeople = state.employees.filter((employee) => employee.role === 'sales')
   if (salesPeople.length === 0) return state
 
   const salesLevel = salesPeople.reduce((total, employee) => total + employee.level, 0)
-  const offers = createSalesOffers(state, salesPeople)
+  const generated = createSalesOffers(state, salesPeople)
   const salesMoodRelief = salesPeople.some((employee) => employee.traits.includes('ムードメーカー')) ? 2 : 0
   const salesFatigue = Math.max(1, 10 - salesPeople.length * 2 - salesMoodRelief)
   return {
     ...state,
-    offers,
-    employees: state.employees.map((employee) => employee.role === 'sales' ? { ...employee, fatigue: clamp(employee.fatigue + salesFatigue, 0, 100) } : employee),
+    offers: generated.offers,
+    rng: generated.rng,
+    // 営業は案件へ配置できないため、営業活動そのものを成長機会にする
+    employees: state.employees.map((employee) => employee.role === 'sales'
+      ? applyExperience({ ...employee, fatigue: clamp(employee.fatigue + salesFatigue, 0, 100) }, EXPERIENCE_PER_SALES_ACTIVITY)
+      : employee),
     lastSalesWeek: state.week,
     marketBatch: state.marketBatch + 1,
-    logs: addLog(state, `営業活動を実施（営業${salesPeople.length}人・営業力Lv.${salesLevel}・評判${state.reputation}）。${offers.length}件の案件候補を獲得し、条件交渉に成功しました。`),
+    logs: addLog(state, `営業活動を実施（営業${salesPeople.length}人・営業力Lv.${salesLevel}・評判${state.reputation}）。${generated.offers.length}件の案件候補を獲得し、条件交渉に成功しました。`),
   }
 }
 
 export const hireCandidate = (state: GameState, candidateId: string): GameState => {
+  if (isGameOver(state)) return state
+
   const candidate = state.candidates.find((person) => person.id === candidateId)
   const hiringCost = candidate ? candidate.joiningBonus + candidate.hiringFee : 0
   if (!candidate || state.employees.length >= officeCapacity(state.companyLevel) || state.cash < hiringCost) return state
 
-  const employee: Employee = { ...candidate, assignedProjectId: null, training: null, idleWeeks: 0 }
+  const employee: Employee = { ...candidate, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null }
   return {
     ...state,
     cash: state.cash - hiringCost,
     totalExpense: state.totalExpense + hiringCost,
-    cashHistory: [...state.cashHistory, state.cash - hiringCost],
     employees: [...state.employees, employee],
     candidates: state.candidates.filter((person) => person.id !== candidateId),
     logs: addLog(state, `${candidate.name} を採用。採用費・入社一時金 ${formatYen(hiringCost)} を支出。`),
@@ -554,6 +863,8 @@ export const officeMoveStatus = (state: GameState): OfficeMoveStatus => {
  * 一時費用を支払い、オフィス上限と受注できる案件帯が広がる代わりに、家賃が恒久的に上がる。
  */
 export const moveOffice = (state: GameState): GameState => {
+  if (isGameOver(state)) return state
+
   const { next, blockers } = officeMoveStatus(state)
   if (!next || blockers.length > 0) return state
 
@@ -561,7 +872,6 @@ export const moveOffice = (state: GameState): GameState => {
     ...state,
     cash: state.cash - next.movingCost,
     totalExpense: state.totalExpense + next.movingCost,
-    cashHistory: [...state.cashHistory, state.cash - next.movingCost],
     companyLevel: next.level,
     logs: addLog(
       state,
@@ -575,17 +885,239 @@ export const moveOffice = (state: GameState): GameState => {
  * 社員を研修へ出す。費用は即時に支払い、効果は研修終了週にまとめて反映される。
  * 研修中は案件へ配置できないため、目先の戦力と将来の能力のトレードオフになる。
  */
+/**
+ * その研修を受けて意味があるか。
+ * スキルが上限に達している／レベルが上限で経験値が捨てられる場合は、費用が無駄になるので受講させない。
+ */
+export const trainingImprovesEmployee = (employee: Employee, program: TrainingProgram): boolean => {
+  const definition = TRAINING_PROGRAMS[program]
+  if (!definition.roles.includes(employee.role)) return false
+  if (definition.skill) return employee.skills[definition.skill] < skillCeiling(employee, definition.skill)
+  return employee.level < MAX_LEVEL
+}
+
+/**
+ * キャリアアップして専門職になる。プレイヤーが明示的に選ぶ不可逆な決定で、
+ * 一度決めた専門は変更できない。給与が恒久的に上がる代わりに、
+ * 専門領域のスキル上限が解放され、その領域を要求する案件で上乗せ請求ができる。
+ */
+export const promoteEmployee = (state: GameState, employeeId: string, specialty: Specialty): GameState => {
+  if (isGameOver(state)) return state
+
+  const employee = state.employees.find((person) => person.id === employeeId)
+  if (!employee || !availableSpecialties(employee).includes(specialty)) return state
+  if (specialistCount(state) >= specialistCapacity(state.companyLevel)) return state
+
+  const cost = promotionCost(employee)
+  if (state.cash < cost) return state
+
+  const raisedSalary = Math.round(employee.salary * (1 + CAREER.salaryRaise) / 10_000) * 10_000
+  return {
+    ...state,
+    cash: state.cash - cost,
+    totalExpense: state.totalExpense + cost,
+    employees: state.employees.map((person) => person.id === employeeId
+      ? {
+        ...person,
+        specialty,
+        skills: { ...person.skills, [specialty]: clamp(person.skills[specialty] + CAREER.skillBonus, 0, CAREER.specialtySkillCap) },
+        salary: raisedSalary,
+      }
+      : person),
+    logs: addLog(
+      state,
+      `${employee.name} が${SPECIALTY_TITLES[specialty]}へキャリアアップしました。`
+      + `${SKILL_TITLES[specialty]} +${CAREER.skillBonus}、一時費用 ${formatYen(cost)}、`
+      + `月給 ${formatYen(employee.salary)} → ${formatYen(raisedSalary)}。`,
+    ),
+  }
+}
+
+/** その条件を今の状態が満たしているか。すべて AND で評価する（spec 7.1）。 */
+const matchesConditions = (event: GameEventDefinition, state: GameState): boolean => {
+  const c = event.conditions
+  if (c.minWeek !== undefined && state.week < c.minWeek) return false
+  if (c.maxWeek !== undefined && state.week > c.maxWeek) return false
+  if (c.minCompanyLevel !== undefined && state.companyLevel < c.minCompanyLevel) return false
+  if (c.minReputation !== undefined && state.reputation < c.minReputation) return false
+  if (c.minCompanyDebt !== undefined && state.technicalDebt < c.minCompanyDebt) return false
+  if (c.requiresActiveProject && eventProjectPool(event, state).length === 0) return false
+  if ((c.requiresEmployee || c.requiresEmployeeFatigueOver !== undefined) && eventEmployeePool(event, state).length === 0) return false
+  if (c.maxAverageSatisfaction !== undefined) {
+    if (state.employees.length === 0) return false
+    const average = state.employees.reduce((total, employee) => total + employee.satisfaction, 0) / state.employees.length
+    if (average > c.maxAverageSatisfaction) return false
+  }
+  return true
+}
+
+const eventProjectPool = (event: GameEventDefinition, state: GameState): Project[] =>
+  state.projects.filter((project) => isProjectActive(project)
+    && (event.conditions.minProjectDebt === undefined || project.technicalDebt >= event.conditions.minProjectDebt))
+
+const eventEmployeePool = (event: GameEventDefinition, state: GameState): Employee[] =>
+  state.employees.filter((employee) => employee.training === null
+    && (event.conditions.requiresEmployeeFatigueOver === undefined
+      || employee.fatigue > event.conditions.requiresEmployeeFatigueOver))
+
+/**
+ * 今週イベントが起きるかを抽選する。起きる場合は対象を確定させた `PendingEvent` を返す。
+ * 直近に出たイベントは候補から外し、同じ話が続かないようにする。
+ */
+export const rollEvent = (state: GameState, rng: Rng): { pending: PendingEvent | null; rng: Rng } => {
+  const roll = roller(rng)
+  if (!roll.chance(EVENT_CHANCE_PER_WEEK)) return { pending: null, rng: roll.state() }
+
+  const recent = new Set(state.eventHistory.slice(-EVENT_HISTORY_COOLDOWN))
+  const candidates = gameEvents.filter((event) => !recent.has(event.id) && matchesConditions(event, state))
+  if (candidates.length === 0) return { pending: null, rng: roll.state() }
+
+  const totalWeight = candidates.reduce((total, event) => total + event.weight, 0)
+  let ticket = roll.next() * totalWeight
+  const chosen = candidates.find((event) => (ticket -= event.weight) < 0) ?? candidates[0]
+
+  const projects = eventProjectPool(chosen, state)
+  const employees = eventEmployeePool(chosen, state)
+  const targetProject = projects.length > 0 ? roll.pick(projects) : null
+  const targetEmployee = employees.length > 0 ? roll.pick(employees) : null
+
+  return {
+    pending: {
+      eventId: chosen.id,
+      targetProjectId: targetProject?.id ?? null,
+      targetEmployeeId: targetEmployee?.id ?? null,
+      text: chosen.text
+        .replace('{project}', targetProject?.name ?? '進行中の案件')
+        .replace('{employee}', targetEmployee?.name ?? '社員'),
+    },
+    rng: roll.state(),
+  }
+}
+
+/** ホワイトリスト化された効果を1つ適用する。データ側から触れるのはここに並ぶ範囲だけ。 */
+const applyEventEffect = (state: GameState, pending: PendingEvent, effect: EventEffect): GameState => {
+  const value = effect.value
+  const onProject = (update: (project: Project) => Project): GameState => ({
+    ...state,
+    projects: state.projects.map((project) => project.id === pending.targetProjectId ? update(project) : project),
+  })
+  const onEmployee = (update: (employee: Employee) => Employee): GameState => ({
+    ...state,
+    employees: state.employees.map((employee) => employee.id === pending.targetEmployeeId ? update(employee) : employee),
+  })
+  const onTeam = (update: (employee: Employee) => Employee): GameState => ({
+    ...state,
+    employees: state.employees.map((employee) => employee.assignedProjectId === pending.targetProjectId ? update(employee) : employee),
+  })
+  const onEveryone = (update: (employee: Employee) => Employee): GameState => ({
+    ...state,
+    employees: state.employees.map(update),
+  })
+
+  switch (effect.type) {
+    case 'cash':
+      return { ...state, cash: state.cash + value, totalExpense: value < 0 ? state.totalExpense - value : state.totalExpense }
+    case 'reputation':
+      return { ...state, reputation: clamp(state.reputation + value, 0, 100) }
+    case 'companyDebt':
+      return { ...state, technicalDebt: clamp(state.technicalDebt + value, 0, 100) }
+    case 'projectProgress':
+      return onProject((project) => ({ ...project, progress: clamp(project.progress + value, 0, project.requiredWork) }))
+    case 'projectQuality':
+      return onProject((project) => ({ ...project, quality: clamp(project.quality + value, 0, 100) }))
+    case 'projectDebt':
+      return onProject((project) => ({ ...project, technicalDebt: clamp(project.technicalDebt + value, 0, 100) }))
+    case 'clientSatisfaction':
+      return onProject((project) => ({ ...project, clientSatisfaction: clamp(project.clientSatisfaction + value, 0, 100) }))
+    case 'projectDeadline':
+      return onProject((project) => ({ ...project, remainingWeeks: project.remainingWeeks + value }))
+    case 'teamFatigue':
+      return onTeam((employee) => ({ ...employee, fatigue: clamp(employee.fatigue + value, 0, 100) }))
+    case 'teamSatisfaction':
+      return onTeam((employee) => ({ ...employee, satisfaction: clamp(employee.satisfaction + value, 0, 100) }))
+    case 'employeeFatigue':
+      return onEmployee((employee) => ({ ...employee, fatigue: clamp(employee.fatigue + value, 0, 100) }))
+    case 'employeeSatisfaction':
+      return onEmployee((employee) => ({ ...employee, satisfaction: clamp(employee.satisfaction + value, 0, 100) }))
+    case 'employeeSalary':
+      return onEmployee((employee) => ({ ...employee, salary: Math.max(0, employee.salary + value) }))
+    case 'employeeExperience':
+      return onEmployee((employee) => applyExperience(employee, value))
+    case 'allFatigue':
+      return onEveryone((employee) => ({ ...employee, fatigue: clamp(employee.fatigue + value, 0, 100) }))
+    case 'allSatisfaction':
+      return onEveryone((employee) => ({ ...employee, satisfaction: clamp(employee.satisfaction + value, 0, 100) }))
+    case 'allSalary':
+      return onEveryone((employee) => ({ ...employee, salary: Math.max(0, employee.salary + value) }))
+    case 'allExperience':
+      return onEveryone((employee) => applyExperience(employee, value))
+  }
+}
+
+/**
+ * 発生中のイベントに回答する。効果を即時に反映し、週送りを再開できる状態に戻す。
+ * spec 6 のとおり、未処理のイベントがある間は週送りできない。
+ */
+export const resolveEvent = (state: GameState, choiceIndex: number): GameState => {
+  if (isGameOver(state)) return state
+
+  const pending = state.pendingEvent
+  if (!pending) return state
+  const event = findEvent(pending.eventId)
+  const choice = event?.choices[choiceIndex]
+  if (!event || !choice) return state
+
+  const applied = choice.effects.reduce(
+    (current, effect) => applyEventEffect(current, pending, effect),
+    state,
+  )
+
+  return {
+    ...applied,
+    pendingEvent: null,
+    eventHistory: [...state.eventHistory, pending.eventId].slice(-20),
+    logs: addLog(applied, `【${event.title}】${choice.label}を選びました。`),
+  }
+}
+
+/**
+ * 案件への配置を解除して待機に戻す。
+ * 研修は待機中の社員しか受けられないため、これが無いと稼働中の社員を育てる手段が無くなる。
+ * 誤配置のやり直しにも使う。
+ */
+export const unassignEmployee = (state: GameState, employeeId: string): GameState => {
+  if (isGameOver(state)) return state
+
+  const employee = state.employees.find((person) => person.id === employeeId)
+  if (!employee || employee.assignedProjectId === null) return state
+
+  const project = state.projects.find((candidate) => candidate.id === employee.assignedProjectId)
+  return {
+    ...state,
+    employees: state.employees.map((person) => person.id === employeeId
+      ? { ...person, assignedProjectId: null, idleWeeks: 0 }
+      : person),
+    logs: addLog(state, `${employee.name} を${project ? `「${project.name}」から` : ''}外し、待機に戻しました。`),
+  }
+}
+
+/**
+ * 社員を研修へ出す。回数の制限はなく、効果が残っている限り何度でも受けられる。
+ * 受講できるのは待機中の社員だけで、稼働中の場合は先に配置解除が要る。
+ */
 export const startTraining = (state: GameState, employeeId: string, program: TrainingProgram): GameState => {
+  if (isGameOver(state)) return state
+
   const employee = state.employees.find((person) => person.id === employeeId)
   const definition = TRAINING_PROGRAMS[program]
   if (!employee || employee.assignedProjectId || employee.training) return state
+  if (!trainingImprovesEmployee(employee, program)) return state
   if (state.cash < definition.cost) return state
 
   return {
     ...state,
     cash: state.cash - definition.cost,
     totalExpense: state.totalExpense + definition.cost,
-    cashHistory: [...state.cashHistory, state.cash - definition.cost],
     employees: state.employees.map((person) => person.id === employeeId
       ? { ...person, training: { program, remainingWeeks: definition.weeks } }
       : person),
@@ -606,26 +1138,38 @@ const applyExperience = (employee: Employee, gained: number): Employee => {
 
 /** 案件で実際に使ったスキルを、その案件の要求水準を少し超えるところまで伸ばす。 */
 const applyOnTheJobSkillGrowth = (employee: Employee, project: Project): Skills => {
-  const entries = Object.entries(project.requiredSkills) as [keyof Skills, number][]
+  const entries = SKILL_KEYS.map((skill) => [skill, project.requiredSkills[skill]] as const)
   const grown = { ...employee.skills }
   for (const [skill, required] of entries) {
     if (required <= 0) continue
-    const ceiling = Math.min(100, required + ON_THE_JOB_SKILL_CAP_OVER_REQUIREMENT)
+    const ceiling = Math.min(skillCeiling(employee, skill), required + ON_THE_JOB_SKILL_CAP_OVER_REQUIREMENT)
     const gain = ON_THE_JOB_SKILL_GAIN * (employee.traits.includes('新技術好き') ? 1.5 : 1)
     if (grown[skill] < ceiling) grown[skill] = Math.min(ceiling, grown[skill] + gain)
   }
   return grown
 }
 
+/**
+ * 社員を解雇する。給与 `SEVERANCE_MONTHS` か月分の退職金が即時に発生する。
+ * 無償で切れると「業績が傾いたら即解雇」が常に最適解になり、
+ * 自然退職では評判が下がるのに自主的な解雇だけ無傷という非対称も残ってしまう。
+ */
 export const dismissEmployee = (state: GameState, employeeId: string): GameState => {
+  if (isGameOver(state)) return state
+
   const employee = state.employees.find((person) => person.id === employeeId)
   if (!employee) return state
+
+  const severance = severancePay(employee)
+  if (state.cash < severance) return state
 
   const assignmentNote = employee.assignedProjectId ? ' 担当案件は人員不足になりました。' : ''
   return {
     ...state,
+    cash: state.cash - severance,
+    totalExpense: state.totalExpense + severance,
     employees: state.employees.filter((person) => person.id !== employeeId),
-    logs: addLog(state, `${employee.name} を退職処理しました。月額 ${formatYen(employee.salary)} の固定費が減少。${assignmentNote}`),
+    logs: addLog(state, `${employee.name} を解雇しました。退職金 ${formatYen(severance)} を支払い、月額 ${formatYen(employee.salary)} の固定費が減少。${assignmentNote}`),
   }
 }
 
@@ -645,7 +1189,7 @@ export const teamModifier = (engineers: number, recommendedPeople: number): numb
 export const SKILL_SURPLUS_CAP = 30
 
 const skillFit = (employee: Employee, project: Project): number => {
-  const entries = Object.entries(project.requiredSkills) as [keyof Skills, number][]
+  const entries = SKILL_KEYS.map((skill) => [skill, project.requiredSkills[skill]] as const)
   const required = entries.reduce((total, [, value]) => total + value, 0)
   if (required === 0) return 1
   const matched = entries.reduce((total, [skill, value]) => total + Math.min(employee.skills[skill], value), 0)
@@ -670,7 +1214,9 @@ export const teamQualityBonus = (engineers: Employee[], project: Project): numbe
 }
 
 export const advanceWeek = (state: GameState): GameState => {
-  if (state.gameOverReason) return state
+  if (isGameOver(state)) return state
+  // spec 6: 未処理のイベントがある間は週送りできない
+  if (state.pendingEvent) return state
 
   let cash = state.cash
   let totalRevenue = state.totalRevenue
@@ -697,7 +1243,7 @@ export const advanceWeek = (state: GameState): GameState => {
         clientSatisfaction: clamp(project.clientSatisfaction - 5, 0, 100),
       }
       logs = addLog({ ...state, logs }, `「${project.name}」はエンジニア不在で進捗しませんでした。`)
-      const delayed = applyDelayPenalty(updated)
+      const delayed = applyDelayPenalty(updated, pmLevel)
       if (delayed.cost > 0) {
         cash -= delayed.cost
         totalExpense += delayed.cost
@@ -711,8 +1257,13 @@ export const advanceWeek = (state: GameState): GameState => {
     const legacyDebtReduction = engineers.filter((employee) => employee.traits.includes('レガシー職人')).length
     const emergencyProgressModifier = project.status === 'at_risk' && assigned.some((employee) => employee.traits.includes('火消し屋')) ? 1.15 : 1
     const debtDelta = effect.debt - legacyDebtReduction
+    // PM とムードメーカーは疲労の「増加」だけを和らげる。休息による回復は加速させない
+    const rawFatigue = effect.fatigue - moodRelief
+    const managedFatigue = rawFatigue > 0
+      ? Math.max(0, rawFatigue - pmLevel * PM_EFFECTS.fatigueReliefPerLevel)
+      : rawFatigue
     for (const employee of assigned) {
-      fatigueByEmployeeId.set(employee.id, effect.fatigue - moodRelief)
+      fatigueByEmployeeId.set(employee.id, managedFatigue)
       experienceByEmployeeId.set(employee.id, EXPERIENCE_PER_WEEK[project.policy] * (employee.traits.includes('メンター') ? 1.25 : 1))
       workedProjectByEmployeeId.set(employee.id, project)
     }
@@ -723,7 +1274,7 @@ export const advanceWeek = (state: GameState): GameState => {
       return total + employee.level * 5 * skillFit(employee, project) * fatigueModifier(employee.fatigue) * traitModifier
     }, 0)
     const team = teamModifier(engineers.length, project.recommendedPeople)
-    const pmModifier = 1 + Math.min(pmLevel * 0.03, 0.25)
+    const pmModifier = pmProgressModifier(pmLevel) * missingPmModifier(project, pmLevel)
     const progressGain = baseProgress * team * pmModifier * effect.progressModifier * emergencyProgressModifier
     const qualityTarget = clamp(effect.qualityTarget + teamQualityBonus(engineers, project), 0, 100)
 
@@ -734,12 +1285,12 @@ export const advanceWeek = (state: GameState): GameState => {
       remainingWeeks,
       quality: clamp(project.quality + (qualityTarget - project.quality) * QUALITY_CONVERGENCE_RATE, 0, 100),
       // PM は案件負債の増加を30%軽減する（spec 5.3）。負債が減る方針では軽減しない。
-      technicalDebt: clamp(project.technicalDebt + (debtDelta > 0 && pmLevel > 0 ? debtDelta * 0.7 : debtDelta), 0, 100),
+      technicalDebt: clamp(project.technicalDebt + (debtDelta > 0 && pmLevel > 0 ? debtDelta * (1 - PM_EFFECTS.debtReduction) : debtDelta), 0, 100),
     }
 
     if (updated.progress < updated.requiredWork) {
       logs = addLog({ ...state, logs }, `「${updated.name}」: 進捗 +${Math.round(progressGain)}（${projectProgress(updated)}%）`)
-      const delayed = applyDelayPenalty(updated)
+      const delayed = applyDelayPenalty(updated, pmLevel)
       if (delayed.cost > 0) {
         cash -= delayed.cost
         totalExpense += delayed.cost
@@ -762,11 +1313,13 @@ export const advanceWeek = (state: GameState): GameState => {
     }
 
     const payoutRate = deliveryScore >= 10 ? 1 : deliveryScore >= 0 ? 0.9 : 0.7
-    const payout = Math.round(remainingContractValue * payoutRate)
+    // 専門職が参画していると、その領域を要求する案件では顧客へ上乗せ請求できる
+    const premium = specialistPremium(assigned, updated)
+    const payout = Math.round(remainingContractValue * payoutRate * (1 + premium))
     cash += payout
     totalRevenue += payout
     reputation = clamp(reputation + (deliveryScore >= 0 ? updated.reputationReward : -updated.reputationReward), 0, 100)
-    logs = addLog({ ...state, logs }, `「${updated.name}」を納品。検収売上 ${formatYen(payout)}。`)
+    logs = addLog({ ...state, logs }, `「${updated.name}」を納品。検収売上 ${formatYen(payout)}${premium > 0 ? `（専門職の参画で +${Math.round(premium * 100)}%）` : ''}。`)
     return { ...updated, status: 'completed' as ProjectStatus }
   })
 
@@ -823,7 +1376,7 @@ export const advanceWeek = (state: GameState): GameState => {
       const definition = TRAINING_PROGRAMS[employee.training.program]
       const completed = applyExperience(employee, definition.experienceGain)
       const skills = definition.skill
-        ? { ...employee.skills, [definition.skill]: clamp(employee.skills[definition.skill] + definition.skillGain, 0, 100) }
+        ? { ...employee.skills, [definition.skill]: clamp(employee.skills[definition.skill] + definition.skillGain, 0, skillCeiling(employee, definition.skill)) }
         : employee.skills
       logs = addLog({ ...state, logs }, `${employee.name} の研修が完了しました。`)
       return withSatisfaction({ ...completed, skills, fatigue: restedFatigue, training: null }, SATISFACTION_EFFECTS.trainingTarget, SATISFACTION_EFFECTS.trainingCompleted, 0)
@@ -847,16 +1400,18 @@ export const advanceWeek = (state: GameState): GameState => {
   const nextWeek = state.week + 1
 
   // 退職判定（spec 5.5）。序盤の理不尽な離職を避けるため FIRST_QUIT_WEEK 以降に限る。
+  const roll = roller(state.rng)
   let remaining = employees
+  let resignedThisWeek = 0
   if (nextWeek > FIRST_QUIT_WEEK) {
     const leaving = employees.filter((employee) => {
       const chance = quitChance(employee, reputation)
-      // 乱数は RngService 未導入のため、社員IDと週から決定的に引く
-      return chance > 0 && pseudoRandom(hashCode(employee.id) + nextWeek * 31) < chance
+      return chance > 0 && roll.chance(chance)
     })
     if (leaving.length > 0) {
       const leavingIds = new Set(leaving.map((employee) => employee.id))
       remaining = employees.filter((employee) => !leavingIds.has(employee.id))
+      resignedThisWeek = leaving.length
       reputation = clamp(reputation - leaving.length * REPUTATION_LOSS_PER_QUIT, 0, 100)
       for (const employee of leaving) {
         logs = addLog({ ...state, logs }, `${employee.name}（Lv.${employee.level}）が退職しました。満足度 ${Math.round(employee.satisfaction)}・疲労 ${employee.fatigue}。`)
@@ -876,29 +1431,79 @@ export const advanceWeek = (state: GameState): GameState => {
     logs = addLog({ ...state, logs }, `月末処理: 給与・固定費 ${formatYen(fixedCost)}。採用市場が更新されました。`)
   }
 
+  // 決着した案件は集計へ畳み込み、状態からは取り除く（セーブの肥大を避ける）
+  const settled = projects.filter(isProjectClosed)
+  // 炎上・残業・退職・最大人数はエンディング判定に使うため、週ごとに積み上げる
+  const overdueThisWeek = projects.filter((project) => isProjectActive(project) && project.remainingWeeks <= 0).length
+  const overtimeThisWeek = state.projects.filter((project) =>
+    isProjectActive(project) && project.overtime !== 'none'
+    && state.employees.some((employee) => employee.assignedProjectId === project.id)).length
+  const results: ProjectResults = settled.reduce((total, project) => ({
+    delivered: total.delivered + (project.status === 'completed' ? 1 : 0),
+    failed: total.failed + (project.status === 'failed' ? 1 : 0),
+    deliveredRevenue: total.deliveredRevenue + (project.status === 'completed' ? Math.max(0, project.reward - project.upfrontPayment) : 0),
+    penaltiesPaid: total.penaltiesPaid + (project.status === 'failed' ? project.penalty : 0),
+    overdueWeeks: total.overdueWeeks,
+    resignations: total.resignations,
+    overtimeWeeks: total.overtimeWeeks,
+    peakEmployees: total.peakEmployees,
+  }), {
+    ...state.results,
+    overdueWeeks: state.results.overdueWeeks + overdueThisWeek,
+    overtimeWeeks: state.results.overtimeWeeks + overtimeThisWeek,
+    resignations: state.results.resignations + resignedThisWeek,
+    peakEmployees: Math.max(state.results.peakEmployees, remaining.length),
+  })
+  const openProjects = projects.filter((project) => !isProjectClosed(project))
+
   const gameOverReason = cash < 0
     ? '月末の支払いができず倒産しました。'
     : remaining.length === 0
       ? '社員が全員退職し、事業を継続できなくなりました。'
       : nextWeek > 144 ? '3年間の経営を完走しました。' : null
-  const candidates = (nextWeek - 1) % 4 === 0 ? createCandidates(state.companyLevel, state.marketBatch + nextWeek, reputation) : state.candidates
+  const gameOutcome: GameOutcome | null = gameOverReason === null
+    ? null
+    : cash < 0 ? 'bankrupt' : remaining.length === 0 ? 'collapsed' : 'completed'
+  const refreshed = (nextWeek - 1) % 4 === 0
+    ? createCandidates(state.companyLevel, state.marketBatch + nextWeek, reputation, roll.state())
+    : { candidates: state.candidates, rng: roll.state() }
   const activeProjects = projects.filter(isProjectActive)
   const companyDebt = activeProjects.length === 0
     ? Math.max(0, state.technicalDebt - 2)
     : clamp(state.technicalDebt * 0.8 + activeProjects.reduce((total, project) => total + project.technicalDebt, 0) / activeProjects.length * 0.2, 0, 100)
-  return { ...state, week: nextWeek, cash, totalRevenue, totalExpense, reputation, technicalDebt: companyDebt, employees: remaining, projects, candidates, cashHistory: [...state.cashHistory, cash], logs, gameOverReason }
+  const advanced: GameState = {
+    ...state,
+    week: nextWeek, cash, totalRevenue, totalExpense, reputation,
+    technicalDebt: companyDebt, employees: remaining, projects: openProjects, candidates: refreshed.candidates, rng: refreshed.rng, results,
+    cashHistory: [...state.cashHistory, cash].slice(-CASH_HISTORY_WEEKS),
+    logs, gameOverReason, gameOutcome,
+  }
+
+  // 決着した週にはイベントを出さない。次の週へ進めなくなるため
+  if (gameOverReason !== null) return advanced
+
+  const event = rollEvent(advanced, advanced.rng)
+  return event.pending === null
+    ? { ...advanced, rng: event.rng }
+    : {
+      ...advanced,
+      rng: event.rng,
+      pendingEvent: event.pending,
+      logs: addLog(advanced, `【${findEvent(event.pending.eventId)?.title ?? 'できごと'}】が発生しました。対応を選んでください。`),
+    }
 }
 
-function applyDelayPenalty(project: Project): { project: Project; cost: number } {
+/** 納期超過時の毎週の損害。PMが付いていると立て直しが利き、損害が軽くなる。 */
+function applyDelayPenalty(project: Project, pmLevel: number): { project: Project; cost: number } {
   if (project.remainingWeeks > 0) return { project, cost: 0 }
-  const delayCost = Math.round(project.penalty * 0.15)
+  const mitigation = pmLevel > 0 ? 1 - PM_EFFECTS.delayMitigation : 1
   return {
-    cost: delayCost,
+    cost: Math.round(project.penalty * 0.15 * mitigation),
     project: {
       ...project,
       status: 'at_risk',
-      clientSatisfaction: clamp(project.clientSatisfaction - 8, 0, 100),
-      quality: clamp(project.quality - 4, 0, 100),
+      clientSatisfaction: clamp(project.clientSatisfaction - 8 * mitigation, 0, 100),
+      quality: clamp(project.quality - 4 * mitigation, 0, 100),
     },
   }
 }

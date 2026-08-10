@@ -166,6 +166,31 @@ describe('セーブ／ロード', () => {
     expect(localStorage.getItem(storageKey(2))).toBeNull()
   })
 
+  it('旧スキーマ(v2)のセーブは決着済み案件を集計へ畳み込んで移行できる', () => {
+    const state = playedState()
+    const legacy = {
+      ...state,
+      projects: [
+        { ...state.projects[0], status: 'completed', id: 'p-done' },
+        { ...state.projects[0], status: 'failed', id: 'p-failed' },
+        { ...state.projects[0], status: 'development', id: 'p-open' },
+      ],
+      employees: state.employees.map((employee) => ({ ...employee, assignedProjectId: null })),
+    }
+    delete (legacy as Partial<typeof legacy> & { results?: unknown }).results
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: 2, createdAt: '', savedAt: '', week: legacy.week, state: legacy,
+    }))
+
+    const loaded = loadGame(1)
+
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    expect(loaded.state.projects.map((project) => project.id)).toEqual(['p-open'])
+    expect(loaded.state.results.delivered).toBe(1)
+    expect(loaded.state.results.failed).toBe(1)
+  })
+
   it('未知の新しいスキーマは移行できないことを伝える', () => {
     localStorage.setItem(storageKey(1), JSON.stringify({
       schemaVersion: SAVE_SCHEMA_VERSION + 1, createdAt: '', savedAt: '', week: 1, state: createInitialState(),

@@ -13,7 +13,9 @@
     "requiredSkills": {
       "web": 35,
       "mobile": 0,
-      "infrastructure": 5
+      "infrastructure": 5,
+      "security": 5,
+      "data": 0
     },
     "qualityRequirement": 45,
     "reputationReward": 2,
@@ -33,7 +35,9 @@
     "requiredSkills": {
       "web": 45,
       "mobile": 0,
-      "infrastructure": 10
+      "infrastructure": 10,
+      "security": 5,
+      "data": 0
     },
     "qualityRequirement": 50,
     "reputationReward": 3,
@@ -53,7 +57,9 @@
     "requiredSkills": {
       "web": 55,
       "mobile": 20,
-      "infrastructure": 15
+      "infrastructure": 15,
+      "security": 10,
+      "data": 5
     },
     "qualityRequirement": 55,
     "reputationReward": 4,
@@ -73,7 +79,9 @@
     "requiredSkills": {
       "web": 60,
       "mobile": 15,
-      "infrastructure": 20
+      "infrastructure": 20,
+      "security": 5,
+      "data": 0
     },
     "qualityRequirement": 58,
     "reputationReward": 5,
@@ -93,7 +101,9 @@
     "requiredSkills": {
       "web": 60,
       "mobile": 0,
-      "infrastructure": 35
+      "infrastructure": 35,
+      "security": 10,
+      "data": 5
     },
     "qualityRequirement": 65,
     "reputationReward": 6,
@@ -113,7 +123,9 @@
     "requiredSkills": {
       "web": 20,
       "mobile": 0,
-      "infrastructure": 75
+      "infrastructure": 75,
+      "security": 15,
+      "data": 5
     },
     "qualityRequirement": 70,
     "reputationReward": 8,
@@ -133,7 +145,9 @@
     "requiredSkills": {
       "web": 60,
       "mobile": 0,
-      "infrastructure": 30
+      "infrastructure": 30,
+      "security": 15,
+      "data": 10
     },
     "qualityRequirement": 60,
     "reputationReward": 8,
@@ -153,7 +167,9 @@
     "requiredSkills": {
       "web": 30,
       "mobile": 70,
-      "infrastructure": 15
+      "infrastructure": 15,
+      "security": 20,
+      "data": 15
     },
     "qualityRequirement": 65,
     "reputationReward": 7,
@@ -173,7 +189,9 @@
     "requiredSkills": {
       "web": 65,
       "mobile": 0,
-      "infrastructure": 25
+      "infrastructure": 25,
+      "security": 20,
+      "data": 15
     },
     "qualityRequirement": 68,
     "reputationReward": 7,
@@ -193,7 +211,9 @@
     "requiredSkills": {
       "web": 68,
       "mobile": 20,
-      "infrastructure": 28
+      "infrastructure": 28,
+      "security": 20,
+      "data": 15
     },
     "qualityRequirement": 66,
     "reputationReward": 9,
@@ -213,7 +233,9 @@
     "requiredSkills": {
       "web": 35,
       "mobile": 80,
-      "infrastructure": 30
+      "infrastructure": 30,
+      "security": 20,
+      "data": 15
     },
     "qualityRequirement": 70,
     "reputationReward": 9,
@@ -233,7 +255,9 @@
     "requiredSkills": {
       "web": 70,
       "mobile": 25,
-      "infrastructure": 35
+      "infrastructure": 35,
+      "security": 55,
+      "data": 30
     },
     "qualityRequirement": 70,
     "reputationReward": 10,
@@ -253,7 +277,9 @@
     "requiredSkills": {
       "web": 45,
       "mobile": 30,
-      "infrastructure": 70
+      "infrastructure": 70,
+      "security": 25,
+      "data": 55
     },
     "qualityRequirement": 74,
     "reputationReward": 11,
@@ -273,7 +299,9 @@
     "requiredSkills": {
       "web": 65,
       "mobile": 0,
-      "infrastructure": 50
+      "infrastructure": 50,
+      "security": 20,
+      "data": 20
     },
     "qualityRequirement": 72,
     "reputationReward": 12,
@@ -293,7 +321,9 @@
     "requiredSkills": {
       "web": 72,
       "mobile": 30,
-      "infrastructure": 45
+      "infrastructure": 45,
+      "security": 20,
+      "data": 20
     },
     "qualityRequirement": 74,
     "reputationReward": 12,
@@ -313,7 +343,9 @@
     "requiredSkills": {
       "web": 55,
       "mobile": 75,
-      "infrastructure": 40
+      "infrastructure": 40,
+      "security": 25,
+      "data": 20
     },
     "qualityRequirement": 72,
     "reputationReward": 13,
@@ -333,7 +365,9 @@
     "requiredSkills": {
       "web": 70,
       "mobile": 0,
-      "infrastructure": 55
+      "infrastructure": 55,
+      "security": 55,
+      "data": 45
     },
     "qualityRequirement": 80,
     "reputationReward": 14,
@@ -353,7 +387,9 @@
     "requiredSkills": {
       "web": 60,
       "mobile": 0,
-      "infrastructure": 70
+      "infrastructure": 70,
+      "security": 70,
+      "data": 35
     },
     "qualityRequirement": 82,
     "reputationReward": 15,
@@ -373,7 +409,9 @@
     "requiredSkills": {
       "web": 50,
       "mobile": 0,
-      "infrastructure": 85
+      "infrastructure": 85,
+      "security": 35,
+      "data": 80
     },
     "qualityRequirement": 75,
     "reputationReward": 19,
@@ -393,7 +431,9 @@
     "requiredSkills": {
       "web": 75,
       "mobile": 0,
-      "infrastructure": 80
+      "infrastructure": 80,
+      "security": 60,
+      "data": 50
     },
     "qualityRequirement": 78,
     "reputationReward": 20,
@@ -413,7 +453,9 @@
     "requiredSkills": {
       "web": 80,
       "mobile": 50,
-      "infrastructure": 82
+      "infrastructure": 82,
+      "security": 60,
+      "data": 50
     },
     "qualityRequirement": 84,
     "reputationReward": 22,
@@ -433,7 +475,9 @@
     "requiredSkills": {
       "web": 60,
       "mobile": 0,
-      "infrastructure": 90
+      "infrastructure": 90,
+      "security": 80,
+      "data": 40
     },
     "qualityRequirement": 88,
     "reputationReward": 24,
@@ -453,7 +497,9 @@
     "requiredSkills": {
       "web": 90,
       "mobile": 55,
-      "infrastructure": 75
+      "infrastructure": 75,
+      "security": 45,
+      "data": 35
     },
     "qualityRequirement": 82,
     "reputationReward": 28,
@@ -473,7 +519,9 @@
     "requiredSkills": {
       "web": 85,
       "mobile": 60,
-      "infrastructure": 85
+      "infrastructure": 85,
+      "security": 80,
+      "data": 55
     },
     "qualityRequirement": 85,
     "reputationReward": 32,
@@ -493,7 +541,9 @@
     "requiredSkills": {
       "web": 88,
       "mobile": 45,
-      "infrastructure": 92
+      "infrastructure": 92,
+      "security": 80,
+      "data": 55
     },
     "qualityRequirement": 90,
     "reputationReward": 36,
@@ -513,7 +563,9 @@
     "requiredSkills": {
       "web": 90,
       "mobile": 0,
-      "infrastructure": 90
+      "infrastructure": 90,
+      "security": 60,
+      "data": 50
     },
     "qualityRequirement": 88,
     "reputationReward": 40,

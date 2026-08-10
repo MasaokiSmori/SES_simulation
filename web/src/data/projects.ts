@@ -12,7 +12,7 @@ import catalogue from './projects.json'
  * 規模が大きくなるほど先に受け取れる現金の割合が減り、資金繰りの難度が上がる。
  */
 
-const SKILL_KEYS = ['web', 'mobile', 'infrastructure'] as const
+const SKILL_KEYS = ['web', 'mobile', 'infrastructure', 'security', 'data'] as const
 
 /**
  * spec 7.1 が求めるコンテンツ検証。ID重複・必須キー・値域を読み込み時に確かめ、

@@ -1,5 +1,10 @@
 #root { min-height: 100vh; }
 
+/*
+ * overflow-x を指定すると overflow-y が visible→auto に計算され、
+ * .app-shell がスクロールコンテナ化して .turn-bar の sticky が効かなくなる。
+ * はみ出しは grid 側（minmax(0,1fr) と min-width:0）で断つ。
+ */
 .app-shell { max-width: 1540px; margin: 0 auto; padding: 28px; }
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
 .eyebrow { margin: 0 0 4px; color: #87a1bb; font-size: 12px; font-weight: 700; letter-spacing: .12em; }
@@ -16,11 +21,31 @@ button.primary { border-color: #d3a83a; background: #a97912; color: #fff9e7; }
 button.primary:hover:not(:disabled) { background: #c08c19; }
 button.secondary { background: transparent; }
 
+.turn-bar {
+  position: sticky; z-index: 10; top: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: stretch;
+  /* app-shell の左右パディングを打ち消し、カードが背景の下へ潜るようにする */
+  margin: 0 -28px; padding: 10px 28px 12px;
+  border-bottom: 1px solid #22364d;
+  background: #111a25;
+}
+.turn-bar .advance-button { min-width: 172px; margin-top: 0; }
+
+/* オフィスは上部バーへ統合。席数と家賃、引っ越しだけを残す */
+.office-compact { display: grid; gap: 3px; align-content: center; padding: 0 12px; border: 1px solid #314a66; border-radius: 12px; background: #172638; }
+.office-compact .office-seats { color: #ffd159; font-size: 13px; font-weight: 700; }
+.office-compact .muted { font-size: 11px; }
+.office-compact button { min-height: 28px; padding: 2px 10px; font-size: 11.5px; white-space: nowrap; }
+
+/* 次にやること。バーの下段に薄く出す */
+.turn-hint { margin-top: 8px; padding: 6px 10px; border-radius: 7px; background: #21394d; color: #dcecff; font-size: 12.5px; }
+.turn-hint strong { margin-right: 8px; color: #ffd159; }
+
 .stat-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: hidden; border: 1px solid #314a66; border-radius: 12px; background: #172638; }
-.stat-grid > div { min-height: 74px; padding: 13px 16px; border-right: 1px solid #314a66; }
+.stat-grid > div { min-width: 0; min-height: 74px; padding: 13px 16px; border-right: 1px solid #314a66; }
 .stat-grid > div:last-child { border-right: 0; }
 .stat-grid span { display: block; color: #90a9c2; font-size: 12px; }
-.stat-grid strong { display: block; margin-top: 5px; font-size: 16px; color: #f7f9fd; white-space: nowrap; }
+.stat-grid strong { display: block; overflow: hidden; margin-top: 5px; font-size: 16px; color: #f7f9fd; text-overflow: ellipsis; white-space: nowrap; }
 .guide, .notice { display: flex; gap: 14px; align-items: center; margin-top: 16px; padding: 12px 14px; border-radius: 9px; background: #21394d; color: #dcecff; }
 .guide strong { color: #ffd159; }
 .notice { background: #67343b; color: #ffe3e4; font-weight: 700; }
@@ -48,14 +73,51 @@ button.secondary { background: transparent; }
 .office-blockers { color: #ffc98d !important; }
 .office button { white-space: nowrap; }
 
-.game-grid { display: grid; grid-template-columns: minmax(255px, 1.1fr) minmax(255px, 1.1fr) minmax(245px, 1fr) minmax(245px, 1fr) minmax(230px, .9fr); gap: 16px; margin-top: 16px; align-items: start; }
-.column, .log-panel { min-height: 520px; padding: 14px; border: 1px solid #304966; border-radius: 12px; background: #192c42; }
+/* 各セクションを横一列にして、件数が増えても縦に伸びないようにする */
+/*
+ * グリッド項目は既定で min-width:auto のため、内容（固定幅カードの並び）に押し広げられて
+ * ページ全体が横スクロールしてしまう。トラックを minmax(0,1fr) にし、
+ * 各セクションにも min-width:0 を与えて、スクロールを .card-list の内側に閉じ込める。
+ */
+.game-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.column, .log-panel { min-width: 0; padding: 12px 14px; border: 1px solid #304966; border-radius: 12px; background: #192c42; }
 .section-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 12px; }
 .section-heading > span { color: #9ab5cc; font-size: 13px; }
-.section-actions { display: flex; align-items: center; gap: 7px; }
+.section-actions { display: flex; align-items: center; gap: 9px; }
+.section-actions h2 { white-space: nowrap; }
 .small-action { min-height: 28px; padding: 4px 8px; border-radius: 6px; font-size: 12px; }
-.card-list, .employee-list { display: grid; gap: 10px; }
-.project-card, .employee-card, .candidate-card { border: 1px solid #3b5875; border-radius: 10px; padding: 12px; background: #1d3249; }
+/* 横スクロールの帯。カード幅は固定し、はみ出した分は横へ流す */
+.card-list, .employee-list {
+  display: flex; gap: 10px; align-items: flex-start;
+  overflow-x: auto; overflow-y: hidden;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: #4a6c92 #14243a;
+}
+.card-list > *, .employee-list > * { flex: 0 0 268px; }
+.card-list .empty { flex: 1 1 auto; }
+.employees-column .employee-list > * { flex: 0 0 292px; }
+/* scrollbar-color 未対応（主に Safari）だけ webkit 擬似要素で補う */
+@supports not (scrollbar-color: auto) {
+  .card-list::-webkit-scrollbar, .employee-list::-webkit-scrollbar { height: 10px; }
+  .card-list::-webkit-scrollbar-track, .employee-list::-webkit-scrollbar-track { border-radius: 999px; background: #14243a; }
+  .card-list::-webkit-scrollbar-thumb, .employee-list::-webkit-scrollbar-thumb { border-radius: 999px; background: #4a6c92; }
+}
+
+/* 開閉式の引き出し。ボタンの束をたたんでカード高を一定に保つ */
+.card-drawer { margin-top: 9px; }
+.card-drawer > summary {
+  display: flex; gap: 8px; justify-content: space-between; align-items: center;
+  min-height: 30px; padding: 4px 9px;
+  border: 1px solid #3b526c; border-radius: 7px; background: #213349;
+  color: #edf5ff; font-size: 12px; font-weight: 700; cursor: pointer; list-style: none;
+}
+.card-drawer > summary::-webkit-details-marker { display: none; }
+.card-drawer > summary::after { content: '▾'; color: #9ab5cc; }
+.card-drawer[open] > summary::after { content: '▴'; }
+.card-drawer > summary:hover { border-color: #83b9eb; background: #2b4260; }
+.drawer-count { color: #9ab5cc; font-size: 11px; font-weight: 400; }
+.project-card, .employee-card, .candidate-card { display: flex; flex-direction: column; border: 1px solid #3b5875; border-radius: 10px; padding: 11px; background: #1d3249; }
 .card-heading { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .pill, .status { display: inline-flex; align-items: center; min-height: 22px; border-radius: 999px; padding: 2px 8px; color: #cfe6ff; background: #284964; font-size: 12px; font-weight: 700; }
 .status.accepted { color: #dce9f9; background: #33506e; }
@@ -73,25 +135,35 @@ button.secondary { background: transparent; }
 .policy-button.selected:hover:not(:disabled) { border-color: #f0c95c; background: #82600f; }
 .policy-effect { margin-top: 8px; padding: 6px 9px; border-radius: 6px; background: #16283c; color: #a9c4dd; font-size: 11.5px; line-height: 1.5; }
 .project-card h3, .candidate-card h3 { line-height: 1.35; }
-.metrics, .skills, .employee-card p { margin-top: 7px; color: #b6c8d9; font-size: 13px; line-height: 1.45; }
+.metrics, .skills, .employee-card p { margin-top: 6px; color: #b6c8d9; font-size: 12px; line-height: 1.45; }
 .skills { color: #87b9e5; }
-.project-card button, .candidate-card button { width: 100%; margin-top: 11px; }
-.assignment-buttons { display: grid; gap: 6px; margin-top: 9px; }
+.project-card button, .candidate-card button { width: 100%; margin-top: auto; }
+.project-card > button, .candidate-card > button { margin-top: 10px; }
+.assignment-buttons { display: grid; gap: 5px; max-height: 168px; overflow-y: auto; margin-top: 7px; }
 .assignment-buttons button { min-height: 33px; font-size: 13px; }
 .progress-track { height: 8px; overflow: hidden; margin-top: 12px; border-radius: 999px; background: #0f1c2a; }
 .progress-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #f0bd42, #f4dc75); }
 .empty, .muted { color: #9caec0; font-size: 14px; }
-.employee-card { display: flex; gap: 10px; align-items: flex-start; }
+.employee-card { flex-direction: row; gap: 10px; align-items: flex-start; }
 .employee-body { min-width: 0; flex: 1; }
 .experience-track { height: 5px; overflow: hidden; margin-top: 8px; border-radius: 999px; background: #0f1c2a; }
 .experience-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4d8fc4, #7fc0e8); }
-.training-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-top: 9px; }
+.training-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-top: 7px; }
 .training-buttons button { min-height: 29px; padding: 3px 5px; font-size: 11px; font-weight: 600; }
 .dismiss-button { min-height: 28px; margin-top: 9px; padding: 3px 8px; border-color: #80535b; color: #ffdadd; background: transparent; font-size: 12px; }
 .dismiss-button:hover:not(:disabled) { border-color: #e08891; background: #633a40; }
 .avatar { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border-radius: 10px; color: #f9fbff; background: #3f6e9b; font-weight: 800; }
 .avatar.sales { background: #925c8f; }
-.log-panel { display: flex; flex-direction: column; }
+.log-panel > summary {
+  display: flex; gap: 12px; align-items: center;
+  cursor: pointer; list-style: none;
+  color: #b7d8ff; font-size: 15px; font-weight: 700;
+}
+.log-panel > summary::-webkit-details-marker { display: none; }
+.log-panel > summary::after { content: '▾'; margin-left: auto; color: #9ab5cc; }
+.log-panel[open] > summary::after { content: '▴'; }
+.log-latest { flex: 1 1 auto; overflow: hidden; color: #9ab5cc; font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.log-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 12px; }
 .cash-chart { margin: 0 0 14px; padding: 9px; border: 1px solid #3b5875; border-radius: 8px; background: #142638; }
 .chart-labels { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: #9bbad5; font-size: 11px; }
 .cash-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -99,22 +171,117 @@ button.secondary { background: transparent; }
 .chart-zero { stroke: #c77078; stroke-dasharray: 3 3; stroke-width: 1; }
 .chart-line { fill: none; stroke: #f4c552; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.5; }
 .chart-point { fill: #ffda6d; stroke: #142638; stroke-width: 1.5; }
-.log-panel ol { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
-.log-panel li { padding-bottom: 10px; border-bottom: 1px solid #304966; color: #ccdae9; font-size: 14px; line-height: 1.5; }
-.advance-button { width: 100%; min-height: 54px; margin-top: auto; border-color: #d3a83a; background: #a97912; font-size: 18px; }
+.log-panel ol { display: grid; gap: 7px; max-height: 168px; overflow-y: auto; padding: 0; margin: 0; list-style: none; }
+.log-panel li { padding-bottom: 7px; border-bottom: 1px solid #304966; color: #ccdae9; font-size: 12.5px; line-height: 1.5; }
+.advance-button { min-height: 54px; border-color: #d3a83a; background: #a97912; font-size: 18px; }
 .advance-button span { margin-left: 8px; }
 
 @media (max-width: 1160px) {
-  .game-grid { grid-template-columns: repeat(2, minmax(280px, 1fr)); }
   .stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stat-grid > div:nth-child(3n) { border-right: 0; }
 }
 @media (max-width: 700px) {
   .app-shell { padding: 16px; }
+  /* 6項目が縦積みになると sticky 要素がビューポートより高くなるため固定を解除する */
+  .turn-bar { position: static; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-grid > div { min-height: 56px; }
+  .turn-bar { grid-template-columns: 1fr; margin: 0 -16px; padding: 10px 16px 12px; }
+  .turn-bar .advance-button { width: 100%; }
   .app-header, .guide { align-items: flex-start; flex-direction: column; }
-  .stat-grid, .game-grid { grid-template-columns: 1fr; }
+  .log-body { grid-template-columns: 1fr; }
+  .turn-bar { grid-template-columns: 1fr; }
   .stat-grid > div { border-right: 0; border-bottom: 1px solid #314a66; }
   .stat-grid > div:last-child { border-bottom: 0; }
-  .column, .log-panel { min-height: auto; }
 }
 .quit-warning { margin-top: 8px; padding: 7px 9px; border-radius: 7px; background: #4a2429; color: #ffc8cd; font-size: 11.5px; line-height: 1.5; }
+
+.outcome { display: grid; gap: 6px; margin-top: 16px; padding: 14px 16px; border: 1px solid; border-radius: 10px; }
+.outcome strong { font-size: 17px; }
+.outcome span { font-size: 13px; line-height: 1.6; }
+.outcome.completed { border-color: #3f9d6d; background: #1b3d2e; color: #d8ffe8; }
+.outcome.completed strong { color: #8ff0b8; }
+.outcome.bankrupt, .outcome.collapsed { border-color: #a2555e; background: #4a2027; color: #ffdde0; }
+.outcome.bankrupt strong, .outcome.collapsed strong { color: #ff9ba5; }
+.training-gain { margin-left: 4px; color: #9fd3f5; font-weight: 700; }
+.training-buttons button:disabled .training-gain { color: inherit; }
+.staffing-none { color: #ff9ba5; }
+.staffing-short { color: #ffc98d; }
+.staffing-ok { color: #8ff0b8; }
+.staffing-over { color: #ffc98d; }
+.assignment-note { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; color: #cfe6ff !important; font-size: 12.5px; }
+.assignment-badge { display: inline-flex; align-items: center; min-height: 20px; border-radius: 999px; padding: 1px 8px; color: #d6ecff; background: #2a5a86; font-size: 11px; font-weight: 700; }
+.unassign-button { min-height: 26px; margin-left: auto; padding: 2px 9px; border-color: #4c6b8c; font-size: 11.5px; }
+.training-locked { margin-top: 6px; font-size: 11.5px !important; }
+.assignment-buttons button { display: flex; gap: 6px; align-items: center; justify-content: flex-start; text-align: left; }
+.assign-role { flex: 0 0 auto; border-radius: 4px; padding: 1px 5px; color: #dbeaff; background: #33506e; font-size: 10.5px; font-weight: 700; }
+.assign-role.pm { background: #6b4a7a; }
+.assign-role.sales { background: #7a4f78; }
+.assign-level { margin-left: auto; color: #9ab5cc; font-size: 11px; }
+.promotion { margin-top: 9px; padding: 9px 10px; border: 1px solid #6d5a2a; border-radius: 8px; background: #35301a; }
+.promotion-note { margin: 0 0 7px !important; color: #ffe6a8 !important; font-size: 11.5px !important; line-height: 1.5; }
+.promotion-buttons { display: grid; gap: 5px; }
+.promotion-buttons button { min-height: 29px; padding: 3px 6px; font-size: 11.5px; }
+.assign-role.specialist { background: #7a5a1c; color: #ffe9bd; }
+
+.event-modal { border-color: #6d5a2a; background: #22242f; }
+.event-modal h2 { color: #ffd159; }
+.event-text { margin-bottom: 14px !important; color: #dcecff; font-size: 14px; line-height: 1.7; }
+.event-choices { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.event-choices button { display: grid; gap: 3px; width: 100%; min-height: 0; padding: 11px 13px; text-align: left; }
+.event-choices strong { color: #ffeec2; font-size: 14px; }
+.event-detail { color: #b6c8d9; font-size: 12.5px; font-weight: 400; line-height: 1.5; }
+.event-effects { color: #9fd3f5; font-size: 11.5px; font-weight: 400; line-height: 1.5; }
+
+.result { display: grid; gap: 16px; margin-top: 16px; padding: 20px 22px; border: 1px solid; border-radius: 12px; }
+.result.good { border-color: #3f9d6d; background: #1b3d2e; color: #d8ffe8; }
+.result.bad { border-color: #a2555e; background: #4a2027; color: #ffdde0; }
+.result.mixed { border-color: #5a7ba2; background: #1f2f42; color: #dcecff; }
+.result-heading { display: grid; gap: 6px; }
+.result-eyebrow { color: inherit; font-size: 12px; opacity: .75; }
+.result h2 { color: inherit; font-size: 26px; }
+.result-description { font-size: 13.5px; line-height: 1.75; opacity: .92; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; padding: 0; margin: 0; overflow: hidden; border-radius: 9px; background: rgba(255, 255, 255, .12); }
+.result-grid > div { padding: 9px 12px; background: rgba(0, 0, 0, .28); }
+.result-grid dt { color: inherit; font-size: 11.5px; opacity: .7; }
+.result-grid dd { margin: 3px 0 0; font-size: 15px; font-weight: 700; }
+.result-score { display: flex; gap: 12px; align-items: baseline; justify-content: center; padding: 12px; border-radius: 9px; background: rgba(0, 0, 0, .28); }
+.result-score span { font-size: 13px; opacity: .8; }
+.result-score strong { font-size: 30px; letter-spacing: -.02em; }
+.result-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.result-actions button { min-width: 170px; }
+
+.title-screen { display: grid; min-height: 100vh; padding: 28px; place-items: center; }
+.title-card { display: grid; gap: 16px; width: min(620px, 100%); padding: 32px; border: 1px solid #314a66; border-radius: 14px; background: #172638; text-align: center; }
+.title-card h1 { font-size: clamp(34px, 6vw, 52px); }
+.title-lead { color: #b6c8d9; font-size: 14px; line-height: 1.85; }
+.title-actions { display: grid; gap: 9px; margin-top: 6px; }
+.title-actions button { min-height: 48px; font-size: 15px; }
+.title-note { color: #7f97ae; font-size: 11.5px; }
+
+.tutorial-modal { width: min(600px, 100%); }
+.tutorial-steps { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.tutorial-steps li { display: grid; gap: 4px; padding: 11px 13px; border: 1px solid #3b5875; border-radius: 9px; background: #1d3249; }
+.tutorial-steps strong { color: #ffd159; font-size: 13.5px; }
+.tutorial-steps span { color: #cfe6ff; font-size: 12.5px; line-height: 1.7; }
+
+.hiring-modal { width: min(720px, 100%); }
+.hiring-list { padding-bottom: 4px; }
+.hiring-list > * { flex: 0 0 220px; }
+
+/* 方針は既定では畳んでおき、現在値だけを要約に出す */
+.policy-drawer .policy-row:first-of-type { margin-top: 7px; }
+.policy-drawer .policy-effect { margin-bottom: 2px; }
+
+/* 横スクロール帯であることを示す。端のフェードと、キーボード操作用のフォーカス */
+.card-list, .employee-list { scroll-padding-inline: 4px; }
+.card-list:focus-visible, .employee-list:focus-visible { outline: 3px solid #ffd159; outline-offset: 3px; }
+.scroll-nav { display: flex; gap: 4px; }
+.scroll-nav button { min-height: 26px; min-width: 30px; padding: 2px 6px; font-size: 12px; }
+
+/* summary もボタンと同じフォーカスリングにする */
+.card-drawer > summary:focus-visible,
+.log-panel > summary:focus-visible { outline: 3px solid #ffd159; outline-offset: 2px; }
+
+/* 決着後は盤面を操作できないことを見た目でも示す */
+.board-locked { position: relative; opacity: .55; filter: saturate(.6); pointer-events: none; }

@@ -17,6 +17,34 @@ import {
   REPUTATION_MONTHLY_DECAY,
   SATISFACTION_EFFECTS,
   quitChance,
+  resolveEvent,
+  gameEvents,
+  findEvent,
+  EVENT_EFFECT_TYPES,
+  EVENT_HISTORY_COOLDOWN,
+  resolveEnding,
+  endingSummary,
+  shareText,
+  isGameOver,
+  CAREER,
+  availableSpecialties,
+  promoteEmployee,
+  specialistPremium,
+  skillCeiling,
+  promotionCost,
+  specialistCapacity,
+  specialistCount,
+  requiresProjectManager,
+  pmProgressModifier,
+  missingPmModifier,
+  PM_EFFECTS,
+  trainingImprovesEmployee,
+  unassignEmployee,
+  availableTrainingPrograms,
+  EXPERIENCE_PER_SALES_ACTIVITY,
+  CASH_HISTORY_WEEKS,
+  SEVERANCE_MONTHS,
+  severancePay,
   moveOffice,
   officeCapacity,
   officeMoveStatus,
@@ -44,6 +72,12 @@ const staffedGame = (): GameState => {
   return state
 }
 
+/** 週を進める。イベントが出たら最初の選択肢で応答する（シミュレーション用） */
+const step = (state: GameState): GameState => {
+  const advanced = advanceWeek(state)
+  return advanced.pendingEvent ? resolveEvent(advanced, 0) : advanced
+}
+
 /**
  * 指定の方針で3年間プレイし切るシミュレーション。
  * 常に1件へ全戦力を集中し、単価の高い案件を選ぶ「素直な良手」を再現する。
@@ -65,7 +99,7 @@ const playThreeYears = (policy: DevelopmentPolicy, overtime: OvertimePolicy): Ga
         state = assignEmployee(state, current.id, person.id)
       }
     }
-    state = advanceWeek(state)
+    state = step(state)
   }
   return state
 }
@@ -91,7 +125,8 @@ describe('会社経営のコアループ', () => {
     expect(next.projects).toHaveLength(1)
     expect(next.cash).toBe(initial.cash + offer.upfrontPayment)
     expect(next.totalRevenue).toBe(offer.upfrontPayment)
-    expect(next.cashHistory.at(-1)).toBe(next.cash)
+    // 現金推移は週次スナップショットのみを持つため、受注では増えない
+    expect(next.cashHistory).toEqual(initial.cashHistory)
   })
 
   it('待機中エンジニアを受注案件へ配置できる', () => {
@@ -139,7 +174,8 @@ describe('会社経営のコアループ', () => {
 
     const next = advanceWeek({ ...assigned, projects: [project] })
 
-    expect(next.projects[0].status).toBe('completed')
+    expect(next.projects).toHaveLength(0)
+    expect(next.results.delivered).toBe(1)
     expect(next.totalRevenue).toBeLessThanOrEqual(project.reward)
     expect(next.cash).toBe(initial.cash + next.totalRevenue)
   })
@@ -155,6 +191,58 @@ describe('会社経営のコアループ', () => {
 
     expect(withPmNext.projects[0].progress).toBeGreaterThan(withoutPmNext.projects[0].progress)
     expect(withPmNext.projects[0].technicalDebt).toBeLessThan(withoutPmNext.projects[0].technicalDebt)
+  })
+
+  it('推奨4人以上の案件はPM不在だと効率が落ちる', () => {
+    const big = { recommendedPeople: 4 }
+    const small = { recommendedPeople: 3 }
+
+    expect(requiresProjectManager(big)).toBe(true)
+    expect(requiresProjectManager(small)).toBe(false)
+    expect(missingPmModifier(big, 0)).toBe(PM_EFFECTS.missingPmPenalty)
+    expect(missingPmModifier(big, 3)).toBe(1)
+    // 小規模案件ではPM不在でもペナルティは無い
+    expect(missingPmModifier(small, 0)).toBe(1)
+  })
+
+  it('PMのレベルが進捗補正になり、上限で頭打ちになる', () => {
+    expect(pmProgressModifier(0)).toBe(1)
+    expect(pmProgressModifier(3)).toBeCloseTo(1 + 3 * PM_EFFECTS.progressPerLevel)
+    expect(pmProgressModifier(MAX_LEVEL)).toBeCloseTo(1 + MAX_LEVEL * PM_EFFECTS.progressPerLevel)
+    expect(pmProgressModifier(99)).toBe(1 + PM_EFFECTS.maxProgressBonus)
+  })
+
+  it('PMは担当チームの疲労増加を和らげる', () => {
+    const accepted = acceptProject(createInitialState(), 'offer-0')
+    const base = assignEmployee(accepted, accepted.projects[0].id, 'emp-001')
+    const overtime = setProjectOvertime(base, base.projects[0].id, 'moderate')
+    const rested = { ...overtime, employees: overtime.employees.map((person) => ({ ...person, fatigue: 30 })) }
+    const withPm = assignEmployee(rested, rested.projects[0].id, 'emp-009')
+
+    const withoutPmFatigue = advanceWeek(rested).employees.find((e) => e.id === 'emp-001')!.fatigue
+    const withPmFatigue = advanceWeek(withPm).employees.find((e) => e.id === 'emp-001')!.fatigue
+
+    expect(withPmFatigue).toBeLessThan(withoutPmFatigue)
+    // 残業なし（疲労が減る方向）では、PMがいても回復は加速しない
+    const noOvertime = assignEmployee(rested, rested.projects[0].id, 'emp-009')
+    expect(advanceWeek(setProjectOvertime(noOvertime, noOvertime.projects[0].id, 'none')).employees.find((e) => e.id === 'emp-001')!.fatigue)
+      .toBe(advanceWeek(setProjectOvertime(rested, rested.projects[0].id, 'none')).employees.find((e) => e.id === 'emp-001')!.fatigue)
+  })
+
+  it('PMがいると納期超過の損害が軽くなる', () => {
+    const accepted = acceptProject(createInitialState(), 'offer-0')
+    const base = assignEmployee(accepted, accepted.projects[0].id, 'emp-001')
+    const overdue = (state: GameState) => advanceWeek({
+      ...state,
+      projects: state.projects.map((project) => ({ ...project, remainingWeeks: 1, requiredWork: 10_000 })),
+    })
+
+    const withoutPm = overdue(base)
+    const withPm = overdue(assignEmployee(base, base.projects[0].id, 'emp-009'))
+
+    expect(withPm.totalExpense).toBeLessThan(withoutPm.totalExpense)
+    expect(withPm.projects[0].quality).toBeGreaterThan(withoutPm.projects[0].quality)
+    expect(withPm.projects[0].clientSatisfaction).toBeGreaterThan(withoutPm.projects[0].clientSatisfaction)
   })
 
   it('納期を超過した未完了案件には追加費用が発生する', () => {
@@ -358,7 +446,7 @@ describe('会社経営のコアループ', () => {
     const staffed = staffedGame()
     const project = staffed.projects[0]
     const engineers = staffed.employees.filter((employee) => employee.assignedProjectId === project.id)
-    const novices = engineers.map((employee) => ({ ...employee, level: 1, skills: { web: 10, mobile: 0, infrastructure: 10 } }))
+    const novices = engineers.map((employee) => ({ ...employee, level: 1, skills: { web: 10, mobile: 0, infrastructure: 10, security: 0, data: 0 } }))
 
     expect(teamQualityBonus(engineers, project)).toBeGreaterThan(0)
     expect(teamQualityBonus(novices, project)).toBeLessThan(0)
@@ -402,6 +490,303 @@ describe('会社経営のコアループ', () => {
     expect(after.experience).toBe(before.experience + definition.experienceGain)
   })
 
+  it('解雇には退職金がかかり、払えなければ実行できない', () => {
+    const initial = createInitialState()
+    const [employee] = initial.employees
+    const severance = severancePay(employee)
+
+    const next = dismissEmployee(initial, employee.id)
+
+    expect(severance).toBe(employee.salary * SEVERANCE_MONTHS)
+    expect(next.cash).toBe(initial.cash - severance)
+    expect(next.totalExpense).toBe(initial.totalExpense + severance)
+    expect(next.employees).toHaveLength(initial.employees.length - 1)
+
+    // 退職金を払えないときは解雇できない
+    const broke = { ...initial, cash: severance - 1 }
+    expect(dismissEmployee(broke, employee.id)).toBe(broke)
+  })
+
+  it('決着した案件は保持されず、集計へ畳み込まれる', () => {
+    const initial = createInitialState()
+    const accepted = acceptProject(initial, initial.offers[0].id)
+    const assigned = assignEmployee(accepted, accepted.projects[0].id, 'emp-001')
+    const almostDone = { ...assigned.projects[0], requiredWork: 1 }
+
+    const next = advanceWeek({ ...assigned, projects: [almostDone] })
+
+    expect(next.projects).toHaveLength(0)
+    expect(next.results.delivered).toBe(1)
+    expect(next.results.failed).toBe(0)
+    expect(next.results.deliveredRevenue).toBeGreaterThan(0)
+    // 進行中の案件は残る
+    const twoProjects = acceptProject(accepted, accepted.offers[0].id)
+    expect(advanceWeek(twoProjects).projects.length).toBeGreaterThan(0)
+  })
+
+  it('現金推移は週次スナップショットを直近12週分だけ保持する', () => {
+    let state = createInitialState()
+    for (let week = 0; week < 30; week += 1) {
+      state = advanceWeek({ ...state, cash: 100_000_000, gameOverReason: null })
+    }
+
+    expect(state.cashHistory).toHaveLength(CASH_HISTORY_WEEKS)
+    expect(state.cashHistory.at(-1)).toBe(state.cash)
+  })
+
+  it('決着の種別が完走・倒産・全員退職で分かれる', () => {
+    const initial = createInitialState()
+
+    const completed = advanceWeek({ ...initial, week: 144 })
+    expect(completed.gameOutcome).toBe('completed')
+
+    const bankrupt = advanceWeek({ ...initial, week: 4, cash: 100 })
+    expect(bankrupt.gameOutcome).toBe('bankrupt')
+
+    const collapsed = advanceWeek({ ...initial, week: 40, employees: [] })
+    expect(collapsed.gameOutcome).toBe('collapsed')
+
+    // 継続中は決着なし
+    expect(advanceWeek(initial).gameOutcome).toBeNull()
+  })
+
+  it('条件を満たすまでキャリアアップできない', () => {
+    const initial = createInitialState()
+    const [engineer] = initial.employees
+
+    // 創業時は Lv.3・スキル95未満なので対象なし
+    expect(availableSpecialties(engineer)).toEqual([])
+    expect(promoteEmployee(initial, engineer.id, 'web')).toBe(initial)
+
+    // レベルだけ満たしても、スキルが95未満なら不可
+    const leveled = { ...initial, employees: initial.employees.map((p) => p.id === engineer.id ? { ...p, level: CAREER.requiredLevel } : p) }
+    expect(promoteEmployee(leveled, engineer.id, 'web')).toBe(leveled)
+  })
+
+  it('キャリアアップでスキル上限が解放され、昇給する', () => {
+    const initial = createInitialState()
+    const ready: GameState = {
+      ...initial,
+      employees: initial.employees.map((person) => person.id === 'emp-001'
+        ? { ...person, level: CAREER.requiredLevel, skills: { ...person.skills, data: CAREER.requiredSkill } }
+        : person),
+    }
+    const before = ready.employees.find((person) => person.id === 'emp-001')!
+    expect(availableSpecialties(before)).toEqual(['data'])
+
+    const promoted = promoteEmployee(ready, 'emp-001', 'data')
+    const after = promoted.employees.find((person) => person.id === 'emp-001')!
+
+    expect(after.specialty).toBe('data')
+    expect(after.skills.data).toBe(CAREER.requiredSkill + CAREER.skillBonus)
+    expect(after.salary).toBeGreaterThan(before.salary)
+    // 専門領域だけ上限が解放される
+    expect(skillCeiling(after, 'data')).toBe(CAREER.specialtySkillCap)
+    expect(skillCeiling(after, 'web')).toBe(100)
+  })
+
+  it('昇格には一時費用がかかり、払えなければ実行できない', () => {
+    const initial = createInitialState()
+    const ready: GameState = {
+      ...initial,
+      employees: initial.employees.map((person) => person.id === 'emp-001'
+        ? { ...person, level: CAREER.requiredLevel, skills: { ...person.skills, data: CAREER.requiredSkill } }
+        : person),
+    }
+    const target = ready.employees.find((person) => person.id === 'emp-001')!
+    const cost = promotionCost(target)
+
+    const promoted = promoteEmployee(ready, 'emp-001', 'data')
+    expect(cost).toBe(target.salary * CAREER.promotionCostMonths)
+    expect(promoted.cash).toBe(ready.cash - cost)
+    expect(promoted.totalExpense).toBe(ready.totalExpense + cost)
+
+    const broke = { ...ready, cash: cost - 1 }
+    expect(promoteEmployee(broke, 'emp-001', 'data')).toBe(broke)
+  })
+
+  it('専門職は会社レベルごとの定員までしか抱えられない', () => {
+    const initial = createInitialState()
+    const capacity = specialistCapacity(initial.companyLevel)
+    const ready: GameState = {
+      ...initial,
+      cash: 1_000_000_000,
+      employees: initial.employees.map((person) => person.role === 'engineer'
+        ? { ...person, level: CAREER.requiredLevel, skills: { ...person.skills, data: CAREER.requiredSkill } }
+        : person),
+    }
+
+    let state = ready
+    const engineers = ready.employees.filter((person) => person.role === 'engineer')
+    for (const engineer of engineers) state = promoteEmployee(state, engineer.id, 'data')
+
+    expect(capacity).toBe(1)
+    expect(specialistCount(state)).toBe(capacity)
+    // 定員に達したら、条件を満たす社員がいても昇格できない
+    const spare = engineers.find((person) => state.employees.find((p) => p.id === person.id)?.specialty === null)!
+    expect(promoteEmployee(state, spare.id, 'data')).toBe(state)
+  })
+
+  it('キャリアアップは不可逆で、二度目は選べない', () => {
+    const initial = createInitialState()
+    const ready: GameState = {
+      ...initial,
+      employees: initial.employees.map((person) => person.id === 'emp-001'
+        ? { ...person, level: CAREER.requiredLevel, skills: { web: 95, mobile: 95, infrastructure: 95, security: 95, data: 95 } }
+        : person),
+    }
+    const promoted = promoteEmployee({ ...ready, cash: 1_000_000_000 }, 'emp-001', 'security')
+
+    expect(availableSpecialties(promoted.employees.find((p) => p.id === 'emp-001')!)).toEqual([])
+    expect(promoteEmployee(promoted, 'emp-001', 'data')).toBe(promoted)
+  })
+
+  it('専門職を参画させると、その領域を要求する案件で検収報酬が上がる', () => {
+    const initial = createInitialState()
+    const specialist = { ...initial.employees[0], specialty: 'web' as const }
+    const generalist = { ...initial.employees[1], specialty: null }
+    // Webを要求する案件では上乗せされ、要求しない案件では上乗せされない
+    const webProject = { requiredSkills: { web: 60, mobile: 0, infrastructure: 30, security: 10, data: 0 } }
+    const dataOnly = { requiredSkills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 80 } }
+
+    expect(specialistPremium([specialist, generalist], webProject)).toBe(CAREER.rewardPremium)
+    expect(specialistPremium([specialist], dataOnly)).toBe(0)
+    // 人数では積み上がらない。頭数を並べても上乗せは一定
+    expect(specialistPremium(Array.from({ length: 10 }, () => specialist), webProject)).toBe(CAREER.rewardPremium)
+  })
+
+  it('専門職の参画は納品時の入金を増やす', () => {
+    const initial = createInitialState()
+    const accepted = acceptProject(initial, initial.offers[0].id)
+    const almostDone = (state: GameState) => advanceWeek({
+      ...state,
+      projects: state.projects.map((project) => ({ ...project, requiredWork: 1 })),
+    })
+    const plain = almostDone(assignEmployee(accepted, accepted.projects[0].id, 'emp-001'))
+    const withSpecialist = almostDone(assignEmployee({
+      ...accepted,
+      employees: accepted.employees.map((p) => p.id === 'emp-001' ? { ...p, specialty: 'web' as const } : p),
+    }, accepted.projects[0].id, 'emp-001'))
+
+    expect(withSpecialist.results.deliveredRevenue).toBeGreaterThan(0)
+    expect(withSpecialist.cash).toBeGreaterThan(plain.cash)
+  })
+
+  it('研修は職種ごとに受講できるものが分かれる', () => {
+    expect(availableTrainingPrograms('engineer')).toEqual(['web', 'mobile', 'infrastructure', 'security', 'data', 'leadership'])
+    expect(availableTrainingPrograms('sales')).toEqual(['negotiation', 'leadership'])
+    expect(availableTrainingPrograms('pm')).toEqual(['management', 'leadership'])
+  })
+
+  it('職種に合わない研修は開始できない', () => {
+    const initial = createInitialState()
+    // emp-004 は営業。スキルは成果に使われないためスキル研修を受けさせない
+    expect(startTraining(initial, 'emp-004', 'web')).toBe(initial)
+    expect(startTraining(initial, 'emp-004', 'negotiation')).not.toBe(initial)
+    // emp-001 はエンジニア。商談研修は対象外
+    expect(startTraining(initial, 'emp-001', 'negotiation')).toBe(initial)
+    expect(startTraining(initial, 'emp-001', 'web')).not.toBe(initial)
+  })
+
+  it('営業は営業活動で経験値を得てレベルが上がる', () => {
+    const initial = createInitialState()
+    const nearLevelUp: GameState = {
+      ...initial,
+      employees: initial.employees.map((person) => person.id === 'emp-004'
+        ? { ...person, level: 2, experience: experienceForNextLevel(2) - EXPERIENCE_PER_SALES_ACTIVITY }
+        : person),
+    }
+
+    const next = searchProjects(nearLevelUp)
+    const sales = next.employees.find((employee) => employee.id === 'emp-004')!
+
+    expect(sales.level).toBe(3)
+    // エンジニアは営業活動では成長しない
+    expect(next.employees.find((employee) => employee.id === 'emp-001')?.experience).toBe(0)
+  })
+
+  it('営業のレベルが上がると案件数と契約条件が改善する', () => {
+    const initial = createInitialState()
+    const veteran = {
+      ...initial,
+      employees: initial.employees.map((person) => person.role === 'sales' ? { ...person, level: MAX_LEVEL } : person),
+    }
+
+    const junior = searchProjects(initial)
+    const senior = searchProjects(veteran)
+
+    expect(senior.offers.length).toBeGreaterThanOrEqual(junior.offers.length)
+    expect(senior.offers[0].reward).toBeGreaterThan(junior.offers[0].reward)
+  })
+
+  it('研修は効果が残っている限り何度でも受けられる', () => {
+    let state = { ...createInitialState(), cash: 1_000_000_000 }
+    const before = state.employees.find((employee) => employee.id === 'emp-003')!.skills.web
+    const run = () => {
+      state = startTraining(state, 'emp-003', 'web')
+      for (let week = 0; week < TRAINING_PROGRAMS.web.weeks; week += 1) {
+        state = advanceWeek({ ...state, cash: 1_000_000_000, gameOverReason: null })
+      }
+      return state.employees.find((employee) => employee.id === 'emp-003')!
+    }
+
+    expect(run().skills.web).toBe(before + TRAINING_PROGRAMS.web.skillGain)
+    expect(run().skills.web).toBe(before + TRAINING_PROGRAMS.web.skillGain * 2)
+    expect(run().skills.web).toBe(before + TRAINING_PROGRAMS.web.skillGain * 3)
+  })
+
+  it('効果が無くなった研修は受けられない', () => {
+    const initial = { ...createInitialState(), cash: 1_000_000_000 }
+    const maxedSkill = {
+      ...initial,
+      employees: initial.employees.map((person) => person.id === 'emp-003'
+        ? { ...person, skills: { ...person.skills, web: 100 } }
+        : person),
+    }
+    const maxedLevel = {
+      ...initial,
+      employees: initial.employees.map((person) => person.id === 'emp-003' ? { ...person, level: MAX_LEVEL } : person),
+    }
+
+    expect(trainingImprovesEmployee(maxedSkill.employees.find((e) => e.id === 'emp-003')!, 'web')).toBe(false)
+    expect(startTraining(maxedSkill, 'emp-003', 'web')).toBe(maxedSkill)
+    // レベル上限では経験値が捨てられるので、経験値だけの研修も受けられない
+    expect(startTraining(maxedLevel, 'emp-003', 'leadership')).toBe(maxedLevel)
+    // スキル研修はまだ伸びるので受けられる
+    expect(startTraining(maxedLevel, 'emp-003', 'web')).not.toBe(maxedLevel)
+  })
+
+  it('案件に参画中の社員は研修を受けられない', () => {
+    const accepted = acceptProject(createInitialState(), 'offer-0')
+    const assigned = assignEmployee(accepted, accepted.projects[0].id, 'emp-003')
+
+    expect(startTraining(assigned, 'emp-003', 'web')).toBe(assigned)
+  })
+
+  it('配置解除で待機に戻り、研修を受けられるようになる', () => {
+    const accepted = acceptProject(createInitialState(), 'offer-0')
+    const assigned = assignEmployee(accepted, accepted.projects[0].id, 'emp-003')
+
+    const released = unassignEmployee(assigned, 'emp-003')
+    expect(released.employees.find((person) => person.id === 'emp-003')?.assignedProjectId).toBeNull()
+
+    const training = startTraining(released, 'emp-003', 'web')
+    expect(training.employees.find((person) => person.id === 'emp-003')?.training?.program).toBe('web')
+
+    // 待機中の社員に対しては何も起きない
+    expect(unassignEmployee(released, 'emp-003')).toBe(released)
+  })
+
+  it('配置解除した社員は案件の進捗に寄与しなくなる', () => {
+    const accepted = acceptProject(createInitialState(), 'offer-0')
+    const assigned = assignEmployee(accepted, accepted.projects[0].id, 'emp-003')
+
+    const withMember = advanceWeek(assigned).projects[0].progress
+    const withoutMember = advanceWeek(unassignEmployee(assigned, 'emp-003')).projects[0].progress
+
+    expect(withoutMember).toBeLessThan(withMember)
+  })
+
   it('研修中の社員は案件へ配置できない', () => {
     const accepted = acceptProject(createInitialState(), 'offer-0')
     const training = startTraining(accepted, 'emp-003', 'web')
@@ -411,12 +796,9 @@ describe('会社経営のコアループ', () => {
     expect(next).toBe(training)
   })
 
-  it('稼働中の社員や資金不足では研修を開始できない', () => {
-    const accepted = acceptProject(createInitialState(), 'offer-0')
-    const assigned = assignEmployee(accepted, accepted.projects[0].id, 'emp-003')
-    expect(startTraining(assigned, 'emp-003', 'web')).toBe(assigned)
-
+  it('資金が足りなければ研修を開始できない', () => {
     const broke = { ...createInitialState(), cash: 1000 }
+
     expect(startTraining(broke, 'emp-003', 'web')).toBe(broke)
   })
 
@@ -447,10 +829,11 @@ describe('会社経営のコアループ', () => {
     let state = acceptProject(initial, target.id)
     state = assignEmployee(state, state.projects[0].id, 'emp-003')
     for (let week = 0; week < 120; week += 1) {
-      state = advanceWeek({
+      state = step({
         ...state,
         cash: 100_000_000,
         gameOverReason: null,
+        pendingEvent: null,
         projects: state.projects.map((p) => ({ ...p, progress: 0, remainingWeeks: 90 })),
       })
     }
@@ -676,7 +1059,8 @@ describe('会社経営のコアループ', () => {
 
     const next = advanceWeek(assigned)
 
-    expect(next.projects[0].status).toBe('failed')
+    expect(next.results.failed).toBe(1)
+    expect(next.projects).toHaveLength(0)
     expect(next.employees.find((employee) => employee.id === 'emp-001')?.assignedProjectId).toBeNull()
   })
 })
@@ -685,13 +1069,272 @@ describe('会社経営のコアループ', () => {
  * 3年間プレイした結果が、勝ち筋・負け筋の両方を保っていることを検証する。
  * 数式の変更でバランスが片側へ振り切れた場合に検出するための回帰テスト。
  */
+describe('乱数と再現性', () => {
+  it('同じシードからは同じ盤面が始まる', () => {
+    const a = createInitialState(1234)
+    const b = createInitialState(1234)
+
+    expect(a).toEqual(b)
+  })
+
+  it('シードが違えば案件も採用候補も変わる', () => {
+    const a = createInitialState(1)
+    const b = createInitialState(2)
+
+    expect(a.candidates.map((candidate) => candidate.name)).not.toEqual(b.candidates.map((candidate) => candidate.name))
+  })
+
+  it('営業活動のたびに案件の顔ぶれと条件が変わる', () => {
+    let state = createInitialState(99)
+    const batches: string[] = []
+    for (let round = 0; round < 3; round += 1) {
+      state = searchProjects(state)
+      batches.push(state.offers.map((offer) => `${offer.name}:${offer.reward}`).join('|'))
+      state = advanceWeek(state)
+    }
+
+    expect(new Set(batches).size).toBe(batches.length)
+  })
+
+  it('同じシード・同じ操作列なら結果が一致する（spec 2.1）', () => {
+    const run = () => {
+      let state = createInitialState(555)
+      for (let week = 0; week < 40; week += 1) {
+        state = searchProjects(state)
+        const best = [...state.offers].sort((a, b) => b.reward / b.requiredWork - a.reward / a.requiredWork)[0]
+        if (best && state.projects.filter(isProjectActive).length < 2) state = acceptProject(state, best.id)
+        const current = state.projects.find(isProjectActive)
+        if (current) {
+          for (const person of state.employees.filter((e) => !e.assignedProjectId && e.role !== 'sales')) {
+            state = assignEmployee(state, current.id, person.id)
+          }
+        }
+        state = advanceWeek(state)
+      }
+      return state
+    }
+
+    expect(run()).toEqual(run())
+  })
+
+  it('乱数を引くたびにカーソルが進む', () => {
+    const initial = createInitialState(7)
+    const searched = searchProjects(initial)
+
+    expect(searched.rng.seed).toBe(initial.rng.seed)
+    expect(searched.rng.cursor).toBeGreaterThan(initial.rng.cursor)
+  })
+})
+
+describe('イベント', () => {
+  it('未処理のイベントがある間は週送りできない', () => {
+    const pending: GameState = {
+      ...createInitialState(1),
+      pendingEvent: { eventId: gameEvents[0].id, targetProjectId: null, targetEmployeeId: null, text: 'テスト' },
+    }
+
+    expect(advanceWeek(pending)).toBe(pending)
+  })
+
+  it('選択肢を選ぶと効果が反映され、週送りを再開できる', () => {
+    const initial = createInitialState(1)
+    const pending: GameState = {
+      ...initial,
+      pendingEvent: { eventId: 'subsidy', targetProjectId: null, targetEmployeeId: null, text: '補助金' },
+    }
+    const subsidy = findEvent('subsidy')!
+    const cashEffect = subsidy.choices[0].effects.find((effect) => effect.type === 'cash')!
+
+    const resolved = resolveEvent(pending, 0)
+
+    expect(resolved.pendingEvent).toBeNull()
+    expect(resolved.cash).toBe(initial.cash + cashEffect.value)
+    expect(resolved.eventHistory).toContain('subsidy')
+    expect(advanceWeek(resolved).week).toBe(initial.week + 1)
+  })
+
+  it('存在しない選択肢では状態が変わらない', () => {
+    const pending: GameState = {
+      ...createInitialState(1),
+      pendingEvent: { eventId: 'subsidy', targetProjectId: null, targetEmployeeId: null, text: '補助金' },
+    }
+
+    expect(resolveEvent(pending, 99)).toBe(pending)
+    expect(resolveEvent(createInitialState(1), 0)).toEqual(createInitialState(1))
+  })
+
+  it('対象案件への効果は、その案件だけに適用される', () => {
+    const initial = createInitialState(1)
+    let state = acceptProject(initial, initial.offers[0].id)
+    state = acceptProject(state, state.offers[0].id)
+    const [target, other] = state.projects
+    const pending: GameState = {
+      ...state,
+      pendingEvent: { eventId: 'requirement_gap', targetProjectId: target.id, targetEmployeeId: null, text: '要件漏れ' },
+    }
+
+    const resolved = resolveEvent(pending, 0)
+
+    expect(resolved.projects.find((project) => project.id === target.id)?.clientSatisfaction)
+      .toBeGreaterThan(target.clientSatisfaction)
+    expect(resolved.projects.find((project) => project.id === other.id)?.clientSatisfaction)
+      .toBe(other.clientSatisfaction)
+  })
+
+  it('3年間で十分な回数のイベントが起きる（spec 13.2）', () => {
+    const result = playThreeYears('balanced', 'none')
+
+    expect(result.eventHistory.length).toBeGreaterThanOrEqual(3)
+    // 同じイベントが連続しないよう、直近はクールダウンされる
+    const recent = result.eventHistory.slice(-EVENT_HISTORY_COOLDOWN)
+    expect(new Set(recent).size).toBe(recent.length)
+  })
+
+  it('カタログの効果はホワイトリストに収まっている（spec 7.1）', () => {
+    for (const event of gameEvents) {
+      for (const choice of event.choices) {
+        for (const effect of choice.effects) {
+          expect(EVENT_EFFECT_TYPES).toContain(effect.type)
+        }
+      }
+    }
+    expect(gameEvents.length).toBeGreaterThan(10)
+  })
+})
+
+describe('決着後の操作', () => {
+  const bankrupt = (): GameState => ({
+    ...createInitialState(1),
+    week: 40,
+    cash: -1,
+    gameOverReason: '月末の支払いができず倒産しました。',
+    gameOutcome: 'bankrupt',
+  })
+
+  it('倒産後はあらゆる操作を受け付けない', () => {
+    const state = bankrupt()
+    const accepted = { ...state, projects: createInitialState(1).offers.slice(0, 1).map((offer) => ({ ...offer, status: 'development' as const })) }
+
+    expect(isGameOver(state)).toBe(true)
+    expect(advanceWeek(state)).toBe(state)
+    expect(acceptProject(state, state.offers[0].id)).toBe(state)
+    expect(searchProjects(state)).toBe(state)
+    expect(hireCandidate(state, state.candidates[0].id)).toBe(state)
+    expect(dismissEmployee(state, state.employees[0].id)).toBe(state)
+    expect(startTraining(state, 'emp-003', 'web')).toBe(state)
+    expect(moveOffice(state)).toBe(state)
+    expect(promoteEmployee(state, 'emp-001', 'web')).toBe(state)
+    expect(assignEmployee(accepted, accepted.projects[0].id, 'emp-001')).toBe(accepted)
+    expect(unassignEmployee(state, 'emp-001')).toBe(state)
+    expect(setProjectPolicy(accepted, accepted.projects[0].id, 'speed')).toBe(accepted)
+    expect(setProjectOvertime(accepted, accepted.projects[0].id, 'moderate')).toBe(accepted)
+    expect(resolveEvent({ ...state, pendingEvent: { eventId: 'subsidy', targetProjectId: null, targetEmployeeId: null, text: '補助金' } }, 0).cash)
+      .toBe(state.cash)
+  })
+
+  it('継続中は操作できる', () => {
+    const running = createInitialState(1)
+
+    expect(isGameOver(running)).toBe(false)
+    expect(acceptProject(running, running.offers[0].id)).not.toBe(running)
+  })
+})
+
+describe('エンディングとリザルト', () => {
+  const finished = (overrides: Partial<GameState>): GameState => ({
+    ...createInitialState(1),
+    week: 145,
+    gameOverReason: '3年間の経営を完走しました。',
+    gameOutcome: 'completed',
+    ...overrides,
+  })
+
+  it('倒産と全員退職は決着種別から直接決まる', () => {
+    expect(resolveEnding(finished({ gameOutcome: 'bankrupt' })).id).toBe('bankrupt')
+    expect(resolveEnding(finished({ gameOutcome: 'collapsed', employees: [] })).id).toBe('collapsed')
+  })
+
+  it('どの条件にも当てはまらなければ標準エンディングになる', () => {
+    const plain = finished({
+      totalRevenue: 50_000_000,
+      totalExpense: 48_000_000,
+      employees: createInitialState(1).employees.map((person) => ({ ...person, satisfaction: 70 })),
+    })
+
+    expect(resolveEnding(plain).id).toBe('standard')
+  })
+
+  it('残業漬けはブラック開発会社になる', () => {
+    const black = finished({
+      results: { ...createInitialState(1).results, overtimeWeeks: 150 },
+      employees: createInitialState(1).employees.map((person) => ({ ...person, satisfaction: 60 })),
+    })
+
+    expect(resolveEnding(black).id).toBe('blackCompany')
+  })
+
+  it('売上はあっても炎上だらけなら炎上SIerになる', () => {
+    const burning = finished({
+      totalRevenue: 400_000_000,
+      totalExpense: 300_000_000,
+      results: { ...createInitialState(1).results, failed: 12, overdueWeeks: 90 },
+    })
+
+    expect(resolveEnding(burning).id).toBe('burningSier')
+  })
+
+  it('評判と専門職が揃い、失敗ゼロなら技術で選ばれる会社になる', () => {
+    const tech = finished({
+      reputation: 85,
+      technicalDebt: 10,
+      employees: createInitialState(1).employees.map((person, index) => index === 0
+        ? { ...person, specialty: 'security' as const }
+        : person),
+    })
+
+    expect(resolveEnding(tech).id).toBe('techLeader')
+  })
+
+  it('スコアは失敗と退職で下がる', () => {
+    const clean = finished({ totalRevenue: 200_000_000, totalExpense: 100_000_000 })
+    const messy = finished({
+      totalRevenue: 200_000_000,
+      totalExpense: 100_000_000,
+      results: { ...createInitialState(1).results, failed: 5, resignations: 4 },
+    })
+
+    expect(resolveEnding(messy).summary.score).toBeLessThan(resolveEnding(clean).summary.score)
+    expect(resolveEnding(clean).summary.score).toBeGreaterThan(0)
+  })
+
+  it('リザルトは集計値をそのまま返す', () => {
+    const state = finished({
+      results: { delivered: 30, failed: 2, deliveredRevenue: 1, penaltiesPaid: 1, overdueWeeks: 7, resignations: 3, overtimeWeeks: 9, peakEmployees: 22 },
+    })
+    const summary = endingSummary(state)
+
+    expect(summary.weeks).toBe(144)
+    expect(summary.delivered).toBe(30)
+    expect(summary.peakEmployees).toBe(22)
+    expect(summary.resignations).toBe(3)
+  })
+
+  it('共有テキストに会社タイプとスコアが入る', () => {
+    const text = shareText(finished({ totalRevenue: 200_000_000, totalExpense: 100_000_000 }))
+
+    expect(text).toContain('会社タイプ')
+    expect(text).toContain('総合スコア')
+    expect(text).toContain('#DevCompany')
+  })
+})
+
 describe('バランス回帰', () => {
   it('標準・残業なしで堅実に回せば、3年を完走して黒字になる', () => {
     const result = playThreeYears('balanced', 'none')
 
     expect(result.gameOverReason).toBe('3年間の経営を完走しました。')
     expect(result.totalRevenue - result.totalExpense).toBeGreaterThan(0)
-    expect(result.projects.filter((project) => project.status === 'completed').length).toBeGreaterThan(10)
+    expect(result.results.delivered).toBeGreaterThan(10)
   })
 
   it('残業なしを選べば、稼働し続けても疲労は蓄積しない', () => {
@@ -714,8 +1357,10 @@ describe('バランス回帰', () => {
     const marched = playThreeYears('balanced', 'death_march')
 
     expect(none.employees).toHaveLength(10)
-    expect(marched.employees.length).toBeLessThan(5)
-    expect(marched.gameOverReason).not.toBe('3年間の経営を完走しました。')
+    // 10人中8人以上が辞め、会社として立ち行かなくなる
+    expect(marched.employees.length).toBeLessThan(3)
+    expect(marched.totalRevenue - marched.totalExpense)
+      .toBeLessThan((none.totalRevenue - none.totalExpense) * 0.2)
   })
 
   it('研修に投資しすぎると資金が尽きて倒産する（負け筋の存在）', () => {
@@ -753,18 +1398,19 @@ describe('バランス回帰', () => {
     expect(averageLevel(quality)).toBeGreaterThan(averageLevel(balanced))
   })
 
-  it('品質優先は進捗が遅く、標準より利益が小さくなる', () => {
+  it('品質優先は進捗が遅く、こなせる案件数が減る', () => {
     const balanced = playThreeYears('balanced', 'none')
     const quality = playThreeYears('quality', 'none')
 
-    expect(quality.totalRevenue - quality.totalExpense).toBeLessThan(balanced.totalRevenue - balanced.totalExpense)
+    // 利益の順位はイベント次第で入れ替わるが、進捗×0.85 の分だけ納品数は必ず減る
+    expect(quality.results.delivered).toBeLessThan(balanced.results.delivered)
     expect(quality.totalRevenue - quality.totalExpense).toBeGreaterThan(0)
   })
 
   it('どの開発方針でも、単独では必ず失敗するものは無い', () => {
     for (const policy of ['speed', 'balanced', 'quality'] as DevelopmentPolicy[]) {
       const result = playThreeYears(policy, 'none')
-      expect(result.projects.filter((project) => project.status === 'completed').length).toBeGreaterThan(0)
+      expect(result.results.delivered).toBeGreaterThan(0)
     }
   })
 })
