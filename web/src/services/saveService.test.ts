@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { acceptProject, advanceWeek, assignEmployee, borrowMoney, createInitialState, dismissEmployee, startTraining } from '../game'
+import { acceptProject, advanceWeek, assignEmployee, assignRefactoring, borrowMoney, createInitialState, dismissEmployee, startTraining } from '../game'
 import {
   AUTOSAVE_SLOT, MANUAL_SLOTS, SAVE_SCHEMA_VERSION,
   deleteSave, listSlots, loadGame, saveGame, slotStatus,
@@ -374,5 +374,111 @@ describe('入金予定の永続化', () => {
       if (loaded.ok) return
       expect(loaded.reason).toContain(reason)
     }
+  })
+})
+
+describe('上場の永続化', () => {
+  const listedState = () => {
+    const base = playedState()
+    return {
+      ...base,
+      ipo: { listedWeek: 100, shares: 1_300_000, sharePrice: 8_500, offerPrice: 8_000, raised: 2_600_000_000, peakPrice: 9_100 },
+    }
+  }
+
+  it('上場情報をそのまま復元できる', () => {
+    const state = listedState()
+    const saved = saveGame(1, state)
+    expect(saved.ok, saved.ok ? '' : saved.reason).toBe(true)
+
+    const loaded = loadGame(1)
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.ipo).toEqual(state.ipo)
+  })
+
+  it('旧スキーマ(v9)のセーブは未上場として移行できる', () => {
+    const state = playedState()
+    const legacy = { ...state } as Partial<typeof state> & { ipo?: unknown }
+    delete legacy.ipo
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: 9, createdAt: '', savedAt: '', week: state.week, state: legacy,
+    }))
+
+    const loaded = loadGame(1)
+
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.ipo).toBeNull()
+  })
+
+  it('壊れた上場情報を拒否する', () => {
+    const state = listedState()
+    for (const [ipo, reason] of [
+      [{ ...state.ipo, sharePrice: 0 }, 'sharePrice'],
+      [{ ...state.ipo, listedWeek: 0 }, '上場週'],
+      [{ ...state.ipo, raised: -1 }, '調達額'],
+      [{ ...state.ipo, peakPrice: 100 }, '最高株価'],
+    ] as const) {
+      localStorage.setItem(storageKey(1), JSON.stringify({
+        schemaVersion: SAVE_SCHEMA_VERSION, createdAt: '', savedAt: '', week: state.week, state: { ...state, ipo },
+      }))
+
+      const loaded = loadGame(1)
+
+      expect(loaded.ok).toBe(false)
+      if (loaded.ok) return
+      expect(loaded.reason).toContain(reason)
+    }
+  })
+})
+
+describe('社内改善の永続化', () => {
+  it('社内改善の状態をそのまま復元できる', () => {
+    const state = assignRefactoring(playedState(), 'emp-002')
+    const saved = saveGame(1, state)
+    expect(saved.ok, saved.ok ? '' : saved.reason).toBe(true)
+
+    const loaded = loadGame(1)
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.employees.find((employee) => employee.id === 'emp-002')?.internalWork).toBe('refactoring')
+  })
+
+  it('旧スキーマ(v10)のセーブは全員が未従事として移行できる', () => {
+    const state = playedState()
+    const legacy = {
+      ...state,
+      employees: state.employees.map((employee) => {
+        const copy = { ...employee } as Partial<typeof employee>
+        delete copy.internalWork
+        return copy
+      }),
+    }
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: 10, createdAt: '', savedAt: '', week: state.week, state: legacy,
+    }))
+
+    const loaded = loadGame(1)
+
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.employees.every((employee) => employee.internalWork === null)).toBe(true)
+  })
+
+  it('兼務している壊れたセーブを拒否する', () => {
+    const state = playedState()
+    const broken = {
+      ...state,
+      // 案件に参画したまま社内改善にも就いている
+      employees: state.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, internalWork: 'refactoring' }
+        : employee),
+    }
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: SAVE_SCHEMA_VERSION, createdAt: '', savedAt: '', week: state.week, state: broken,
+    }))
+
+    const loaded = loadGame(1)
+
+    expect(loaded.ok).toBe(false)
+    if (loaded.ok) return
+    expect(loaded.reason).toContain('兼務')
   })
 })

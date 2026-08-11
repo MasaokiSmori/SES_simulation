@@ -71,9 +71,47 @@ test('「売上 / 利益」が省略記号に潰れない', async ({ page }) => 
   await startGame(page)
   await acceptProjects(page, 3)
 
-  const cell = page.locator('.stat-wrap strong')
+  // 技術的負債のセルも .stat-wrap になったため、売上のセルを見出しで特定する
+  const cell = page.locator('.stat-grid > div').filter({ hasText: '売上 / 利益' }).locator('strong')
   // 6分割のセルで nowrap のままだと利益が "..." に化ける
   const clipped = await cell.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
   expect(clipped).toBe(false)
   await expect(cell).toContainText('/')
+})
+
+test('社員を配置しても社内改善に回しても1画面に収まる', async ({ page }) => {
+  // 受注しただけの盤面しか測っておらず、実際に配置すると192px溢れていた
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await startGame(page)
+  await acceptProjects(page, 3)
+
+  const project = page.locator('.project-card').filter({ hasText: '受注済' }).first()
+  await project.locator('summary').filter({ hasText: '技術者を配置' }).click()
+  for (let i = 0; i < 3; i += 1) await project.locator('.assignment-buttons button').first().click()
+  await project.locator('summary').filter({ hasText: '技術者を配置' }).click()
+  expect(await verticalOverflow(page)).toBe(0)
+
+  const card = page.locator('.employee-card').nth(5)
+  await card.locator('summary').click()
+  await card.getByRole('button', { name: /社内改善へ/ }).click()
+  await card.locator('summary').click()
+  await expect(card.locator('.refactor-badge').first()).toBeVisible()
+
+  expect(await verticalOverflow(page)).toBe(0)
+})
+
+test('技術的負債の値が途中で改行されない', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await startGame(page)
+  const card = page.locator('.employee-card').nth(0)
+  await card.locator('summary').click()
+  await card.getByRole('button', { name: /社内改善へ/ }).click()
+
+  // `.stat-grid span` の display:block が値の span にも効き、3行に割れていた
+  const strongHeight = await page.locator('.stat-grid').evaluate((grid) => {
+    const cell = [...grid.children].find((child) => child.textContent?.includes('技術的負債'))!
+    return Math.round(cell.querySelector('strong')!.getBoundingClientRect().height)
+  })
+
+  expect(strongHeight).toBeLessThan(24)
 })

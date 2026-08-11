@@ -7,6 +7,7 @@
 
 export type EndingId =
   | 'bankrupt'
+  | 'publicCompany'
   | 'collapsed'
   | 'blackCompany'
   | 'burningSier'
@@ -32,6 +33,10 @@ export type EndingSummary = {
   technicalDebt: number
   companyLevel: number
   specialists: number
+  /** 上場していれば時価総額、未上場なら0 */
+  marketCap: number
+  /** 上場価格に対する株価の倍率。未上場なら0 */
+  priceGrowth: number
   score: number
 }
 
@@ -80,6 +85,15 @@ export const ENDINGS: EndingDefinition[] = [
     description: '売上は積み上がりました。しかし納期は守れず、失敗案件と炎上が常態化しています。規模は手に入れましたが、信頼は残りませんでした。',
     // 抱えきれない量を受注し続けた結果。黒字でも炎上が常態化していれば該当する
     matches: (s) => s.totalRevenue >= 250_000_000 && (s.failed >= 10 || s.overdueWeeks >= 80),
+  },
+  {
+    id: 'publicCompany',
+    title: '上場企業',
+    label: '上場企業',
+    tone: 'good',
+    description: '株式を公開し、会社は個人のものではなくなりました。市場はあなたの経営を毎週採点し続けます。ここまで来た会社は多くありません。',
+    // 会社レベルは判定に使わない。上場そのものが Lv5 到達を前提にしているため
+    matches: (s) => s.marketCap > 0,
   },
   {
     id: 'techLeader',

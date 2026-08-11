@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { acceptProject, advanceWeek, assignEmployee, borrowMoney, createInitialState, promoteEmployee, type GameState } from './game'
+import { acceptProject, advanceWeek, assignEmployee, assignRefactoring, borrowMoney, createInitialState, goPublic, promoteEmployee, type GameState } from './game'
+
+/** 上場条件を満たした Lv5 の会社 */
+const listableState = (): GameState => {
+  const base = createInitialState(1)
+  return {
+    ...base, week: 100, companyLevel: 5, reputation: 82, technicalDebt: 22,
+    totalRevenue: 2_400_000_000, totalExpense: 1_700_000_000, cash: 300_000_000,
+    employees: Array.from({ length: 60 }, (_, index) => ({ ...base.employees[0], id: `e${index}`, satisfaction: 84 })),
+    results: { ...base.results, delivered: 70, failed: 3, peakEmployees: 62 },
+  }
+}
 
 /** 案件を1件受注した状態。進行中案件カードの描画を見るために使う */
 const startedProject = (): GameState => {
@@ -297,6 +308,54 @@ describe('画面の描画', () => {
     // 昇格で 96 + 15 = 111。Web研修（+12）は上限115で頭打ち
     expect(specialist).toContain('111→115')
     expect(specialist).not.toContain('111→100')
+  })
+
+  it('未上場では株価を出さず、上場ボタンだけが出る', () => {
+    expect(markup).not.toContain('stat-grid listed')
+    expect(markup).not.toContain('株価 / 公開価格比')
+    const turnBar = markup.slice(markup.indexOf('class="turn-bar"'), markup.indexOf('class="game-grid"'))
+    expect(turnBar).toContain('上場')
+    expect(markup).not.toContain('ipo-modal')
+  })
+
+  it('上場すると株価がステータス行に加わる', () => {
+    const listed = goPublic(listableState())
+    const shown = renderToStaticMarkup(<App initialGame={listed} />)
+
+    // 行を増やさず、既存のステータス行の7列目として出す
+    expect(shown).toContain('stat-grid listed')
+    expect(shown).toContain('株価 / 公開価格比')
+    expect(shown).toContain('1.00倍')
+    // ボタンの表記が「上場」から「株価」に変わる
+    const turnBar = shown.slice(shown.indexOf('class="turn-bar"'), shown.indexOf('class="game-grid"'))
+    expect(turnBar).toContain('株価')
+  })
+
+  it('社内改善へ回せるボタンが引き出しの中にある', () => {
+    // 既定の高さを増やさないよう、割り当ては引き出しの中に置く
+    expect(markup).toContain('refactor-button')
+    expect(markup).toContain('社内改善へ')
+    // 待機中は改善中の表示も解除ボタンも出ない
+    expect(markup).not.toContain('refactor-badge')
+  })
+
+  it('社内改善中は状態と解除が出て、負債の収支が上部バーに出る', () => {
+    const state = assignRefactoring(createInitialState(1), 'emp-001')
+    const shown = renderToStaticMarkup(<App initialGame={state} />)
+
+    expect(shown).toContain('refactor-badge')
+    expect(shown).toContain('社内改善中')
+    // 何人回せばよいか判断できるよう、流入と改善の差引を出す
+    expect(shown).toContain('debt-rate')
+    expect(shown).toContain('▼2.7')
+    // 値の中の span が改行されないようにしてある
+    expect(shown).toContain('stat-pair')
+  })
+
+  it('営業には社内改善のボタンを出さない', () => {
+    const salesCard = markup.match(/<article class="employee-card[^"]*">(?:(?!<\/article>)[\s\S])*?高橋 玲奈[\s\S]*?<\/article>/)?.[0] ?? ''
+
+    expect(salesCard).not.toContain('社内改善へ')
   })
 
   it('継続中はリザルト画面を出さない', () => {

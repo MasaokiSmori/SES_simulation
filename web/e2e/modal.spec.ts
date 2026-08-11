@@ -77,3 +77,14 @@ test('融資モーダルは盤面の高さを変えない', async ({ page }) => 
 
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(before)
 })
+
+test('上場モーダルは未達条件と調達額を出す', async ({ page }) => {
+  await page.getByRole('button', { name: '上場' }).click()
+  const dialog = page.getByRole('dialog')
+
+  await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('株式公開（IPO）')
+  await expect(dialog).toContainText('未達の条件')
+  await expect(dialog).toContainText('会社レベル 1/5')
+  await expect(dialog).toContainText('理論時価総額')
+  await expect(dialog.getByRole('button', { name: '上場する' })).toBeDisabled()
+})

@@ -11,7 +11,7 @@ import { findEvent } from '../data/events'
  * - ロード時に JSON構文・スキーマ・値域・参照ID を検証し、破損セーブは削除せず理由を返す
  */
 
-export const SAVE_SCHEMA_VERSION = 9
+export const SAVE_SCHEMA_VERSION = 11
 /** スロット0はオートセーブ専用。1以降が手動スロット。 */
 export const AUTOSAVE_SLOT = 0
 export const MANUAL_SLOTS = [1, 2, 3] as const
@@ -65,6 +65,19 @@ const storage = (): Storage | null => {
  * 新しいバージョンを足すときは、ここに `1: (save) => ...` の形で追加する。
  */
 const migrations: Record<number, (save: SaveGame) => SaveGame> = {
+  // v10 → v11: 社内改善（リファクタリング）を追加した。旧セーブは全員が未従事
+  10: (save) => ({
+    ...save,
+    state: {
+      ...save.state,
+      employees: save.state.employees.map((employee) => ({ ...employee, internalWork: employee.internalWork ?? null })),
+    },
+  }),
+  // v9 → v10: 上場を追加した。旧セーブは未上場として読み込む
+  9: (save) => ({
+    ...save,
+    state: { ...save.state, ipo: save.state.ipo ?? null },
+  }),
   // v8 → v9: 入金の先送り（売掛金）を追加した。旧セーブは予定なしとして読み込む
   8: (save) => ({
     ...save,
@@ -214,6 +227,11 @@ const validateEmployee = (value: unknown, label: string): string | null => {
   if (skills) return skills
   if (!Array.isArray(value.traits) || value.traits.some((trait) => !isNonEmptyString(trait))) return `${name} の特性が不正です`
   if (value.assignedProjectId !== null && !isNonEmptyString(value.assignedProjectId)) return `${name} の配置先が不正です`
+  if (value.internalWork !== null && value.internalWork !== 'refactoring') return `${name} の社内業務が不正です`
+  // 案件・研修・社内改善は同時に持てない
+  if (value.internalWork !== null && (value.assignedProjectId !== null || value.training !== null)) {
+    return `${name} は社内改善と他の業務を兼務しています`
+  }
   return validateTraining(value.training, name)
 }
 
@@ -253,6 +271,20 @@ const validateReceivables = (value: unknown): string | null => {
   return null
 }
 
+/** 上場情報。未上場は null。株価や株式数が壊れたセーブを弾く。 */
+const validateIpo = (value: unknown): string | null => {
+  if (value === null) return null
+  if (!isRecord(value)) return '上場情報が壊れています'
+  if (!isInteger(value.listedWeek) || (value.listedWeek as number) < 1) return '上場情報の上場週が不正です'
+  for (const key of ['shares', 'sharePrice', 'offerPrice', 'peakPrice'] as const) {
+    if (!isFiniteNumber(value[key]) || (value[key] as number) <= 0) return `上場情報の ${key} が不正です`
+  }
+  if (!isFiniteNumber(value.raised) || (value.raised as number) < 0) return '上場情報の調達額が不正です'
+  const numeric = value as Record<string, number>
+  if (numeric.peakPrice < numeric.sharePrice) return '上場情報の最高株価が現在の株価を下回っています'
+  return null
+}
+
 const validateResults = (value: unknown): string | null => {
   if (!isRecord(value)) return '案件集計が壊れています'
   for (const key of ['delivered', 'failed', 'deliveredRevenue', 'penaltiesPaid', 'overdueWeeks', 'resignations', 'overtimeWeeks', 'peakEmployees'] as const) {
@@ -266,7 +298,7 @@ const validateResults = (value: unknown): string | null => {
 
 const validateCandidate = (value: unknown): string | null => {
   // 採用候補は配置・研修・専門領域を持たない型なので、共通検証にかける前に補う
-  const employee = validateEmployee({ ...(isRecord(value) ? value : {}), assignedProjectId: null, training: null, idleWeeks: 0, specialty: null }, '採用候補')
+  const employee = validateEmployee({ ...(isRecord(value) ? value : {}), assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null }, '採用候補')
   if (employee) return employee
   const candidate = value as Record<string, unknown>
   if (!isFiniteNumber(candidate.joiningBonus) || candidate.joiningBonus < 0 || !isFiniteNumber(candidate.hiringFee) || candidate.hiringFee < 0) {
@@ -318,6 +350,8 @@ const validateState = (value: unknown): string | null => {
   if (loan) return loan
   const receivables = validateReceivables(state.receivables)
   if (receivables) return receivables
+  const ipo = validateIpo(state.ipo)
+  if (ipo) return ipo
 
   // イベントは未知のIDを読み込むと選択肢が引けなくなるため、存在するものだけを許す
   if (!Array.isArray(state.eventHistory) || state.eventHistory.some((id) => typeof id !== 'string')) {

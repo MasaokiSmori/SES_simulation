@@ -158,3 +158,20 @@ test('採用候補も独立した横スクロール帯になっている', async
   expect(await employees.evaluate((el) => el.scrollLeft)).toBe(0)
   expect(await horizontalOverflow(page)).toBe(0)
 })
+
+test('株価の列を足しても上部バーの高さが変わらない', async ({ page }) => {
+  // 上場には Lv5 が要るため、7列になったときの CSS 耐性をここで見る
+  const before = await page.locator('.stat-grid').evaluate((el) => Math.round(el.getBoundingClientRect().height))
+
+  await page.locator('.stat-grid').evaluate((grid) => {
+    grid.classList.add('listed')
+    const cell = document.createElement('div')
+    cell.className = 'stat-wrap'
+    cell.innerHTML = '<span>株価 / 公開価格比</span><strong class="stock-up">¥8,536 / 1.24倍</strong>'
+    grid.appendChild(cell)
+  })
+
+  const after = await page.locator('.stat-grid').evaluate((el) => Math.round(el.getBoundingClientRect().height))
+  expect(after).toBe(before)
+  expect(await horizontalOverflow(page)).toBe(0)
+})

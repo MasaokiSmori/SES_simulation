@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
+  COMPANY_DEBT,
+  isAvailableForAssignment,
+  companyDebtInflow,
+  companyDebtProgressModifier,
+  companyDebtQualityPenalty,
+  refactoringPower,
+  assignRefactoring,
+  leaveRefactoring,
+  IPO,
+  nextSharePrice,
+  ipoStatus,
+  goPublic,
+  fairMarketCap,
   candidateCount,
   DEFERRED_CASH_WEEKS,
   LOAN,
@@ -1841,5 +1854,322 @@ describe('採用候補の人数', () => {
 
     expect(hired.employees).toHaveLength(before + 1)
     expect(hired.employees.length).toBeLessThanOrEqual(officeCapacity(hired.companyLevel))
+  })
+})
+
+describe('上場（IPO）', () => {
+  /** 上場条件を満たした Lv5 の会社 */
+  const listable = (over: Partial<GameState> = {}): GameState => {
+    const base = createInitialState(1)
+    return {
+      ...base, week: 100, companyLevel: 5, reputation: 82, technicalDebt: 22,
+      totalRevenue: 2_400_000_000, totalExpense: 1_700_000_000, cash: 300_000_000,
+      employees: Array.from({ length: 60 }, (_, index) => ({ ...base.employees[0], id: `e${index}`, satisfaction: 84 })),
+      results: { ...base.results, delivered: 70, failed: 3, peakEmployees: 62 },
+      ...over,
+    }
+  }
+
+  it('条件を満たさなければ上場できない', () => {
+    for (const [over, expected] of [
+      [{ companyLevel: 4 }, '会社レベル'],
+      [{ reputation: 50 }, '評判'],
+      [{ totalRevenue: 500_000_000 }, '累計売上'],
+      [{ results: { ...createInitialState(1).results, delivered: 70, failed: 30 } }, '失敗案件'],
+    ] as const) {
+      const state = listable(over)
+      const status = ipoStatus(state)
+
+      expect(status.blockers.some((blocker) => blocker.includes(expected)), status.blockers.join(',')).toBe(true)
+      expect(goPublic(state)).toBe(state)
+    }
+  })
+
+  it('借入は残っていてよいが、重すぎると上場できない', () => {
+    const light = listable({ loan: { principal: monthlyFixedCost(listable()) * 2, totalBorrowed: 0, totalInterest: 0 } })
+    const heavy = listable({ loan: { principal: monthlyFixedCost(listable()) * 5, totalBorrowed: 0, totalInterest: 0 } })
+
+    expect(ipoStatus(light).blockers).toEqual([])
+    expect(ipoStatus(heavy).blockers.some((blocker) => blocker.includes('借入残債'))).toBe(true)
+  })
+
+  it('上場すると資金を調達し、株式数が希薄化する', () => {
+    const before = listable()
+    const raise = ipoStatus(before).raise
+    const after = goPublic(before)
+
+    expect(raise).toBe(Math.round(fairMarketCap(before) * IPO.raiseRatio))
+    expect(after.cash).toBe(before.cash + raise)
+    expect(after.ipo?.shares).toBe(Math.round(IPO.shares * (1 + IPO.raiseRatio)))
+    expect(after.ipo?.raised).toBe(raise)
+  })
+
+  it('上場直後の株価は理論値と釣り合う（発行で自動的に下がらない）', () => {
+    // 調達した現金を企業価値に含めていないと、希薄化した分だけ理論値割れが確定する
+    const after = goPublic(listable())
+    const fairPrice = fairMarketCap(after) / after.ipo!.shares
+
+    expect(Math.abs(fairPrice - after.ipo!.offerPrice) / after.ipo!.offerPrice).toBeLessThan(0.02)
+  })
+
+  it('借入は時価総額を押し下げる', () => {
+    const noDebt = fairMarketCap(listable())
+    const withDebt = fairMarketCap(listable({ loan: { principal: 100_000_000, totalBorrowed: 100_000_000, totalInterest: 0 } }))
+
+    expect(noDebt - withDebt).toBe(100_000_000)
+  })
+
+  it('株価は毎週動き、同じ状態からは同じ値動きになる', () => {
+    const listed = goPublic(listable())
+    const a = step(listed)
+    const b = step(listed)
+
+    expect(a.ipo?.sharePrice).toBe(b.ipo?.sharePrice)
+    expect(a.ipo?.sharePrice).not.toBe(listed.ipo?.sharePrice)
+  })
+
+  it('上昇確率は週の成績で条件付けられている', () => {
+    // 20週の値動きを比べても乱数に埋もれるため、確率そのものを測る
+    const listed = goPublic(listable())
+    const upRate = (signal: { failedThisWeek: number; resignedThisWeek: number; overdueThisWeek: number }) => {
+      let rng = listed.rng
+      let ups = 0
+      for (let i = 0; i < 400; i += 1) {
+        const next = nextSharePrice(listed, listed.ipo!, signal, rng)
+        if (next.sharePrice > listed.ipo!.sharePrice) ups += 1
+        rng = next.rng
+      }
+      return ups / 400
+    }
+
+    const calm = upRate({ failedThisWeek: 0, resignedThisWeek: 0, overdueThisWeek: 0 })
+    const rough = upRate({ failedThisWeek: 2, resignedThisWeek: 3, overdueThisWeek: 4 })
+
+    expect(rough).toBeLessThan(calm - 0.2)
+  })
+
+  it('理論値より安ければ上がりやすい（平均回帰）', () => {
+    const listed = goPublic(listable())
+    const upRate = (sharePrice: number) => {
+      let rng = listed.rng
+      let ups = 0
+      for (let i = 0; i < 400; i += 1) {
+        const next = nextSharePrice(listed, { ...listed.ipo!, sharePrice }, { failedThisWeek: 0, resignedThisWeek: 0, overdueThisWeek: 0 }, rng)
+        if (next.sharePrice > sharePrice) ups += 1
+        rng = next.rng
+      }
+      return ups / 400
+    }
+
+    const cheap = upRate(Math.round(listed.ipo!.offerPrice * 0.6))
+    const expensive = upRate(Math.round(listed.ipo!.offerPrice * 1.6))
+
+    expect(cheap).toBeGreaterThan(0.6)
+    expect(expensive).toBeLessThan(0.4)
+  })
+
+  it('公開価格を大きく割り込むと上場廃止になる', () => {
+    const listed = goPublic(listable())
+    const crashed: GameState = {
+      ...listed,
+      // 理論値を大きく下回らせる
+      totalExpense: listed.totalRevenue + 1_000_000_000,
+      cash: 1_000_000,
+      ipo: { ...listed.ipo!, sharePrice: Math.round(listed.ipo!.offerPrice * 0.26) },
+    }
+    const after = advanceWeek(crashed)
+
+    expect(after.ipo).toBeNull()
+    expect(after.logs.some((log) => log.includes('上場廃止'))).toBe(true)
+  })
+
+  it('上場したまま完走すると専用エンディングになる', () => {
+    const listed = goPublic(listable())
+    const done: GameState = { ...listed, week: 145, gameOutcome: 'completed', gameOverReason: '3年間の経営を完走しました。' }
+    const ending = resolveEnding(done)
+
+    expect(ending.id).toBe('publicCompany')
+    expect(ending.summary.marketCap).toBe(listed.ipo!.sharePrice * listed.ipo!.shares)
+    // 未上場なら時価総額は0で、別のエンディングになる
+    expect(resolveEnding({ ...done, ipo: null }).id).not.toBe('publicCompany')
+  })
+
+  it('時価総額と株価の伸びがスコアに乗る', () => {
+    const listed = goPublic(listable())
+    const done: GameState = { ...listed, week: 145, gameOutcome: 'completed', gameOverReason: '3年間の経営を完走しました。' }
+    const doubled: GameState = { ...done, ipo: { ...listed.ipo!, sharePrice: listed.ipo!.offerPrice * 2, peakPrice: listed.ipo!.offerPrice * 2 } }
+
+    expect(resolveEnding(doubled).summary.score).toBeGreaterThan(resolveEnding(done).summary.score)
+    expect(resolveEnding(done).summary.score).toBeGreaterThan(resolveEnding({ ...done, ipo: null }).summary.score)
+  })
+})
+
+describe('専門職の定員', () => {
+  it('最大レベルでは撤廃される', () => {
+    expect(specialistCapacity(1)).toBe(1)
+    expect(specialistCapacity(4)).toBe(7)
+    // 実力があるのに会社都合で名乗れないのは不自然。昇給が経済的な歯止めになる
+    expect(specialistCapacity(5)).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  it('Lv5なら定員を超えて昇格できる', () => {
+    const base = createInitialState(1)
+    const ready: GameState = {
+      ...base,
+      companyLevel: 5,
+      employees: Array.from({ length: 14 }, (_, index) => ({
+        ...base.employees[0], id: `e${index}`, role: 'engineer' as const, level: CAREER.requiredLevel,
+        skills: { ...base.employees[0].skills, data: CAREER.requiredSkill }, specialty: null,
+      })),
+      cash: 500_000_000,
+    }
+
+    let state = ready
+    for (const employee of ready.employees) state = promoteEmployee(state, employee.id, 'data')
+
+    // Lv5 の旧定員は11人。全14人が昇格できる
+    expect(specialistCount(state)).toBe(14)
+  })
+})
+
+describe('全社の技術的負債と社内改善', () => {
+  const emp = (state: GameState, id = 'emp-001') => state.employees.find((employee) => employee.id === id)!
+  /** 進行中案件を n 件抱えた状態 */
+  const withProjects = (count: number, projectDebt: number): GameState => {
+    let state = createInitialState(1)
+    for (const offer of state.offers.slice(0, count)) state = acceptProject(state, offer.id)
+    return {
+      ...state,
+      projects: state.projects.map((project) => ({ ...project, status: 'development' as const, technicalDebt: projectDebt })),
+    }
+  }
+
+  it('負債の流入は案件数に比例する（規模が大きいほど溜まる）', () => {
+    expect(companyDebtInflow(withProjects(1, 20).projects)).toBeCloseTo(20 * COMPANY_DEBT.inflowRate, 5)
+    expect(companyDebtInflow(withProjects(4, 20).projects)).toBeCloseTo(80 * COMPANY_DEBT.inflowRate, 5)
+  })
+
+  it('閾値までは無害で、超えると進捗と品質が落ちる', () => {
+    expect(companyDebtProgressModifier(COMPANY_DEBT.penaltyThreshold)).toBe(1)
+    expect(companyDebtQualityPenalty(COMPANY_DEBT.penaltyThreshold)).toBe(0)
+    expect(companyDebtProgressModifier(100)).toBeLessThan(0.6)
+    expect(companyDebtQualityPenalty(100)).toBeGreaterThan(5)
+    // 下限は設けてある（進捗が0になって詰まないように）
+    expect(companyDebtProgressModifier(1000)).toBe(0.5)
+  })
+
+  it('社内改善に就けると毎週負債が減る', () => {
+    const base = { ...withProjects(4, 30), technicalDebt: 60 }
+    const withoutFix = advanceWeek(base)
+    const withFix = advanceWeek(assignRefactoring(base, 'emp-001'))
+
+    expect(withoutFix.technicalDebt).toBeGreaterThan(base.technicalDebt)
+    expect(withFix.technicalDebt).toBeLessThan(withoutFix.technicalDebt)
+    expect(refactoringPower(withFix.employees)).toBe(emp(base).level * COMPANY_DEBT.reductionPerLevel)
+  })
+
+  it('社内改善中は案件へ配置できず、研修にも出せない', () => {
+    const state = assignRefactoring(createInitialState(1), 'emp-001')
+    const started = acceptProject(state, state.offers[0].id)
+
+    expect(isAvailableForAssignment(emp(state))).toBe(false)
+    expect(assignEmployee(started, started.projects[0].id, 'emp-001')).toBe(started)
+    expect(startTraining(state, 'emp-001', 'web')).toBe(state)
+  })
+
+  it('社内改善は仕事なので、干されている扱いにならない', () => {
+    let state = assignRefactoring(createInitialState(1), 'emp-001')
+    for (let i = 0; i < 6; i += 1) state = step(state)
+
+    expect(emp(state).idleWeeks).toBe(0)
+    // 待機し続けた社員より満足度が高い
+    expect(emp(state).satisfaction).toBeGreaterThan(emp(state, 'emp-002').satisfaction)
+    // 経験値も入る
+    expect(emp(state).experience).toBeGreaterThan(0)
+  })
+
+  it('営業は社内改善に就けない', () => {
+    const state = createInitialState(1)
+    expect(assignRefactoring(state, 'emp-004')).toBe(state)
+  })
+
+  it('社内改善から待機へ戻せる', () => {
+    const assigned = assignRefactoring(createInitialState(1), 'emp-001')
+    const released = leaveRefactoring(assigned, 'emp-001')
+
+    expect(emp(released).internalWork).toBeNull()
+    expect(isAvailableForAssignment(emp(released))).toBe(true)
+  })
+})
+
+describe('技術的負債のバランス', () => {
+  /** maxProjects 件まで抱え、refactorers 人を社内改善に置いて3年回す */
+  const playAtScale = (maxProjects: number, refactorers: number): GameState => {
+    let state = createInitialState()
+    let guard = 0
+    while (!state.gameOverReason && guard++ < 200) {
+      if (state.employees.length < officeCapacity(state.companyLevel) && state.candidates.length > 0
+        && state.cash > monthlyFixedCost(state) * 3) {
+        state = hireCandidate(state, state.candidates[0].id)
+      }
+      if (officeMoveStatus(state).blockers.length === 0) state = moveOffice(state)
+
+      const onRefactor = state.employees.filter((employee) => employee.internalWork === 'refactoring').length
+      if (onRefactor < refactorers) {
+        const free = state.employees.filter((employee) =>
+          !employee.assignedProjectId && !employee.training && !employee.internalWork && employee.role === 'engineer')
+        for (const person of free.slice(0, refactorers - onRefactor)) state = assignRefactoring(state, person.id)
+      }
+
+      const freeEngineers = state.employees.filter((employee) =>
+        !employee.assignedProjectId && !employee.training && !employee.internalWork && employee.role !== 'sales').length
+      const active = state.projects.filter(isProjectActive).length
+      const room = Math.min(maxProjects, active + Math.floor(freeEngineers / 3)) - active
+      if (room > 0) {
+        state = searchProjects(state)
+        for (const offer of [...state.offers].sort((a, b) => b.reward / b.requiredWork - a.reward / a.requiredWork).slice(0, room)) {
+          state = acceptProject(state, offer.id)
+        }
+      }
+      for (const project of state.projects.filter(isProjectActive)) {
+        state = setProjectPolicy(state, project.id, 'balanced')
+        state = setProjectOvertime(state, project.id, 'none')
+      }
+      const running = state.projects.filter(isProjectActive)
+      let index = 0
+      for (const person of state.employees.filter((employee) =>
+        !employee.assignedProjectId && employee.role !== 'sales' && !employee.training && !employee.internalWork)) {
+        const target = running[index++ % Math.max(1, running.length)]
+        if (target) state = assignEmployee(state, target.id, person.id)
+      }
+      state = step(state)
+    }
+    return state
+  }
+
+  it('1件へ集中している限り負債は溜まらない（序盤の難度を上げない）', () => {
+    const focused = playThreeYears('balanced', 'none')
+
+    expect(focused.technicalDebt).toBeLessThan(COMPANY_DEBT.penaltyThreshold)
+    expect(focused.gameOverReason).toBe('3年間の経営を完走しました。')
+  })
+
+  it('多件数を抱えて負債を放置すると、利益が大きく落ちる', () => {
+    const ignored = playAtScale(4, 0)
+    const managed = playAtScale(4, 2)
+
+    // 放置すると負債が上限に張り付く
+    expect(ignored.technicalDebt).toBeGreaterThan(90)
+    expect(managed.technicalDebt).toBeLessThan(COMPANY_DEBT.penaltyThreshold)
+    // 2人を社内改善へ回すだけで利益が数倍になる
+    expect(managed.totalRevenue - managed.totalExpense)
+      .toBeGreaterThan((ignored.totalRevenue - ignored.totalExpense) * 3)
+  })
+
+  it('抱えすぎて負債を放置すると倒産する', () => {
+    const overloaded = playAtScale(8, 0)
+
+    expect(overloaded.gameOverReason).toBe('月末の支払いができず倒産しました。')
+    expect(overloaded.technicalDebt).toBeGreaterThan(90)
   })
 })

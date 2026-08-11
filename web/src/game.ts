@@ -253,8 +253,16 @@ export const CAREER = {
 export const promotionCost = (employee: Pick<Employee, 'salary'>) =>
   employee.salary * CAREER.promotionCostMonths
 
-/** 現在の会社レベルで抱えられる専門職の上限。 */
-export const specialistCapacity = (companyLevel: number) => companyLevelDefinition(companyLevel).specialistCapacity
+/**
+ * 現在の会社レベルで抱えられる専門職の上限。
+ *
+ * 最大レベルでは撤廃する（Infinity）。実力があるのに会社都合で名乗れないのは不自然で、
+ * かつ上乗せ報酬は「1案件につき定額15%」で人数では積み上がらないため、
+ * カバーに必要な人数を超えて昇格させると給与だけが増える。
+ * 頭数の制限を外しても、昇給という経済的な制約がそのまま歯止めになる。
+ */
+export const specialistCapacity = (companyLevel: number) =>
+  companyLevel >= MAX_COMPANY_LEVEL ? Number.POSITIVE_INFINITY : companyLevelDefinition(companyLevel).specialistCapacity
 
 /** すでに専門職になっている社員数。 */
 export const specialistCount = (state: Pick<GameState, 'employees'>) =>
@@ -313,11 +321,13 @@ export type Employee = {
   training: Training | null
   /** 連続で仕事が無い週数。長く干されると満足度が下がる。 */
   idleWeeks: number
+  /** 案件ではなく社内改善に就いているか */
+  internalWork: 'refactoring' | null
   /** キャリアアップで固定した専門領域。null は未昇格。 */
   specialty: Specialty | null
 }
 
-export type Candidate = Omit<Employee, 'assignedProjectId' | 'training' | 'idleWeeks' | 'specialty'> & {
+export type Candidate = Omit<Employee, 'assignedProjectId' | 'training' | 'idleWeeks' | 'specialty' | 'internalWork'> & {
   joiningBonus: number
   hiringFee: number
 }
@@ -388,9 +398,53 @@ export const TRAINING_PROGRAMS: Record<TrainingProgram, TrainingProgramDefinitio
  */
 export const WEEKLY_FATIGUE_RECOVERY = 8
 
+/**
+ * 全社の技術的負債。
+ *
+ * これまでは社員満足度にしか効かず、しかも進行中案件の平均へ勝手に収束するため、
+ * プレイヤーが「返す」判断をする場面が存在しなかった。
+ * 流入を案件数に比例させることで、規模が大きいほど重くなる制約にする。
+ * 後半にだけ効く歯止めがこのゲームには無く、受注し続けるのが常に最適だった。
+ */
+export const COMPANY_DEBT = {
+  /** 進行中案件それぞれの負債から、毎週持ち込まれる割合。件数に比例して効く */
+  inflowRate: 0.18,
+  /** 進行中案件が無い週の自然減 */
+  idleDecay: 2,
+  /** これを超えると全案件の進捗と品質が落ち始める */
+  penaltyThreshold: 30,
+  /** 超過1あたりの進捗低下 */
+  progressPenaltyPerPoint: 0.007,
+  /** 超過1あたりの品質目標低下 */
+  qualityPenaltyPerPoint: 0.15,
+  /** 社内改善に就いた社員が1週で減らす量（レベル比例） */
+  reductionPerLevel: 0.9,
+} as const
+
+/** 全社の負債が全案件の進捗へ与える倍率。閾値までは無害。 */
+export const companyDebtProgressModifier = (companyDebt: number): number =>
+  Math.max(0.5, 1 - Math.max(0, companyDebt - COMPANY_DEBT.penaltyThreshold) * COMPANY_DEBT.progressPenaltyPerPoint)
+
+/** 全社の負債が品質目標を押し下げる量。 */
+export const companyDebtQualityPenalty = (companyDebt: number): number =>
+  Math.max(0, companyDebt - COMPANY_DEBT.penaltyThreshold) * COMPANY_DEBT.qualityPenaltyPerPoint
+
+/** 社内改善に就いている社員が、1週で減らせる負債。 */
+export const refactoringPower = (employees: Employee[]): number =>
+  employees
+    .filter((employee) => employee.internalWork === 'refactoring')
+    .reduce((total, employee) => total + employee.level * COMPANY_DEBT.reductionPerLevel, 0)
+
+/** その週に持ち込まれる負債。進行中案件の数と負債に比例する。 */
+export const companyDebtInflow = (projects: Project[]): number =>
+  projects.filter(isProjectActive).reduce((total, project) => total + project.technicalDebt * COMPANY_DEBT.inflowRate, 0)
+
 /** その社員が受講できる研修。 */
 export const availableTrainingPrograms = (role: Role): TrainingProgram[] =>
   (Object.keys(TRAINING_PROGRAMS) as TrainingProgram[]).filter((program) => TRAINING_PROGRAMS[program].roles.includes(role))
+
+/** 社内改善に1週就いて得る経験値。案件で稼働するより少し低い。 */
+export const EXPERIENCE_PER_REFACTORING_WEEK = 6
 
 /** 営業活動1回で営業が得る経験値。案件で稼働するエンジニアと同水準にしてある。 */
 export const EXPERIENCE_PER_SALES_ACTIVITY = 8
@@ -454,6 +508,8 @@ export const endingSummary = (state: GameState): EndingSummary => {
     technicalDebt: Math.round(state.technicalDebt),
     companyLevel: state.companyLevel,
     specialists: state.employees.filter((employee) => employee.specialty !== null).length,
+    marketCap: state.ipo === null ? 0 : Math.round(state.ipo.sharePrice * state.ipo.shares),
+    priceGrowth: state.ipo === null ? 0 : state.ipo.sharePrice / state.ipo.offerPrice,
     score: 0,
   }
 }
@@ -469,6 +525,9 @@ export const endingScore = (summary: EndingSummary): number => Math.max(0, Math.
   + summary.averageSatisfaction * 6
   + summary.companyLevel * 120
   + summary.specialists * 40
+  // 上場後は市場評価が成績の一部になる。時価総額そのものと、公開価格からの伸び
+  + summary.marketCap / 10_000_000
+  + (summary.priceGrowth > 0 ? (summary.priceGrowth - 1) * 400 : 0)
   - summary.failed * 90
   - summary.resignations * 60
   - summary.overdueWeeks * 6
@@ -561,6 +620,8 @@ export type GameState = {
   lastSalesWeek: number
   loan: Loan
   receivables: Receivable[]
+  /** 未上場なら null */
+  ipo: Ipo | null
   marketBatch: number
   logs: string[]
   /** 乱数の状態。セーブに含めることで、ロード後も同じ系列が続く（spec 2.1 / 11） */
@@ -578,6 +639,68 @@ export const CLOUD_COST_PER_ACTIVE_PROJECT = 10_000
 
 /** 現在の会社レベルにおけるオフィス上限人数。 */
 export const officeCapacity = (companyLevel: number) => companyLevelDefinition(companyLevel).officeCapacity
+
+/**
+ * 年換算した利益。上場前は創業からの平均、上場後もそのまま使う。
+ * 週次の増減で暴れないよう、単年ではなく通算から均す。
+ */
+export const annualizedProfit = (state: GameState): number => {
+  const years = Math.max(1, state.week - 1) / 52
+  return (state.totalRevenue - state.totalExpense) / years
+}
+
+/**
+ * 理論時価総額。事業価値（利益 × 倍率 × 質）＋ 手元資金 − 借入残債。
+ *
+ * 現金を含めるのは会計上の妥当性だけでなく、モデルの一貫性のために必要だった。
+ * 事業価値だけで評価すると、上場で株式数が30%増えても分子が増えないため、
+ * 上場した瞬間に理論値割れが確定し、株価が下がり続ける（実測で 0.27倍まで落ちた）。
+ * 調達した現金を価値に含めることで、発行と調達が釣り合う。
+ * 借入を引くので、借金が多いほど時価総額は小さくなる。
+ */
+export const fairMarketCap = (state: GameState): number => {
+  const employees = state.employees.length
+  const satisfaction = employees === 0
+    ? 0
+    : state.employees.reduce((total, employee) => total + employee.satisfaction, 0) / employees
+  const quality = (state.reputation / 60)
+    * (satisfaction / 70)
+    * (1 - state.technicalDebt / 200)
+    * (1 - Math.min(0.5, state.results.failed * 0.03))
+  const business = Math.max(0, annualizedProfit(state) * IPO.earningsMultiple * quality)
+  return Math.max(0, business + state.cash - state.loan.principal)
+}
+
+/** 現在の時価総額（上場していなければ理論値）。 */
+export const marketCap = (state: GameState): number =>
+  state.ipo === null ? fairMarketCap(state) : state.ipo.sharePrice * state.ipo.shares
+
+/** 上場の可否。満たしていない条件を並べて返す。 */
+export const ipoStatus = (state: GameState): { blockers: string[]; raise: number } => {
+  const blockers: string[] = []
+  if (state.ipo !== null) return { blockers: ['すでに上場しています'], raise: 0 }
+  if (state.companyLevel < IPO.requiredCompanyLevel) {
+    blockers.push(`会社レベル ${state.companyLevel}/${IPO.requiredCompanyLevel}`)
+  }
+  if (state.reputation < IPO.requiredReputation) {
+    blockers.push(`評判 ${state.reputation}/${IPO.requiredReputation}`)
+  }
+  if (state.totalRevenue < IPO.requiredTotalRevenue) {
+    blockers.push(`累計売上 ${formatYen(state.totalRevenue)}/${formatYen(IPO.requiredTotalRevenue)}`)
+  }
+  // 失敗の「数」ではなく「率」で見る。規模が大きいほど分母も増えるため
+  const delivered = state.results.delivered
+  if (state.results.failed > Math.max(1, Math.floor(delivered * IPO.maxFailureRate))) {
+    blockers.push(`失敗案件 ${state.results.failed}件（納品 ${delivered}件に対し多すぎます）`)
+  }
+  // 借入は残っていてよい。ただし返済負担が重すぎる会社は上場させない
+  const debtCeiling = monthlyFixedCost(state) * IPO.maxDebtMonths
+  if (state.loan.principal > debtCeiling) {
+    blockers.push(`借入残債 ${formatYen(state.loan.principal)}（上限 ${formatYen(debtCeiling)}）`)
+  }
+  if (fairMarketCap(state) <= 0) blockers.push('黒字化していません')
+  return { blockers, raise: Math.round(fairMarketCap(state) * IPO.raiseRatio) }
+}
 
 /** 現在の会社レベルにおける月額家賃。引っ越すほど恒久的に重くなる。 */
 export const rentPerMonth = (companyLevel: number) => companyLevelDefinition(companyLevel).rentPerMonth
@@ -622,6 +745,51 @@ export type Receivable = {
 
 /** 入金の先送り期間。ゲーム内の「1か月」に合わせる。 */
 export const DEFERRED_CASH_WEEKS = 4
+
+/**
+ * 上場（IPO）。Lv5 の先にある最終目標。
+ *
+ * 株価は「理論株価（ファンダメンタルズ）」と「実際の株価」を分けて持つ。
+ * 実際の株価は毎週たしかに揺れるが、上がる確率が理論値との乖離と直近の業績で
+ * 条件付けられているため、経営が良ければ長期的には理論値へ寄っていく。
+ * 乱数は既存の決定論的PRNGを使うので、同じシードなら同じ値動きになる。
+ */
+export type Ipo = {
+  /** 上場した週 */
+  listedWeek: number
+  /** 発行済株式数。上場時の新株発行で増える */
+  shares: number
+  sharePrice: number
+  /** 上場時に調達した額 */
+  raised: number
+  /** 上場時の株価。値上がり率の基準にする */
+  offerPrice: number
+  /** 到達した最高株価 */
+  peakPrice: number
+}
+
+/** 上場の条件と、株価の決まり方。 */
+export const IPO = {
+  requiredCompanyLevel: 5,
+  requiredReputation: 70,
+  requiredTotalRevenue: 2_000_000_000,
+  /** 納品数に対して許容される失敗案件の割合 */
+  maxFailureRate: 0.1,
+  /** 借入は残っていてよいが、月次固定費のこの倍数まで */
+  maxDebtMonths: 3,
+  /** 上場時に発行する株式数 */
+  shares: 1_000_000,
+  /** 新株発行で市場から調達する割合（＝希薄化率） */
+  raiseRatio: 0.3,
+  /** 理論時価総額 ＝ 年換算利益 × これ */
+  earningsMultiple: 12,
+  /** 1週あたりの値動き幅 */
+  weeklyVolatility: 0.035,
+  /** 理論値との乖離が上昇確率へ効く強さ */
+  reversionStrength: 0.9,
+  /** 上場を維持できなくなる下限（上場価格に対する比率）。下回ると上場廃止 */
+  delistingRatio: 0.25,
+} as const
 
 export type Loan = {
   /** 現在の借入残高 */
@@ -840,16 +1008,16 @@ export const createInitialState = (seed: number = DEFAULT_SEED): GameState => {
   technicalDebt: 0,
   companyLevel: 1,
   employees: [
-    { id: 'emp-001', name: '佐藤 拓也', role: 'engineer', level: 3, salary: 420_000, fatigue: 0, satisfaction: 70, skills: { web: 70, mobile: 30, infrastructure: 45, security: 25, data: 20 }, traits: ['高速実装'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-002', name: '田中 美咲', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 70, skills: { web: 55, mobile: 45, infrastructure: 25, security: 20, data: 15 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-003', name: '鈴木 健', role: 'engineer', level: 2, salary: 350_000, fatigue: 0, satisfaction: 70, skills: { web: 35, mobile: 20, infrastructure: 65, security: 40, data: 25 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-004', name: '高橋 玲奈', role: 'sales', level: 2, salary: 340_000, fatigue: 0, satisfaction: 70, skills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }, traits: ['ムードメーカー'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-005', name: '山田 翔', role: 'engineer', level: 3, salary: 440_000, fatigue: 0, satisfaction: 72, skills: { web: 78, mobile: 35, infrastructure: 30, security: 30, data: 35 }, traits: ['メンター'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-006', name: '中島 海', role: 'engineer', level: 2, salary: 370_000, fatigue: 0, satisfaction: 69, skills: { web: 30, mobile: 20, infrastructure: 72, security: 45, data: 20 }, traits: ['レガシー職人'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-007', name: '伊藤 真央', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 74, skills: { web: 42, mobile: 68, infrastructure: 25, security: 20, data: 30 }, traits: ['新技術好き'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-008', name: '加藤 恒一', role: 'sales', level: 3, salary: 410_000, fatigue: 0, satisfaction: 71, skills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }, traits: ['交渉上手'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-009', name: '森田 恒一', role: 'pm', level: 3, salary: 490_000, fatigue: 0, satisfaction: 70, skills: { web: 45, mobile: 25, infrastructure: 40, security: 30, data: 25 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
-    { id: 'emp-010', name: '吉田 紗季', role: 'pm', level: 2, salary: 430_000, fatigue: 0, satisfaction: 73, skills: { web: 50, mobile: 35, infrastructure: 30, security: 25, data: 30 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null },
+    { id: 'emp-001', name: '佐藤 拓也', role: 'engineer', level: 3, salary: 420_000, fatigue: 0, satisfaction: 70, skills: { web: 70, mobile: 30, infrastructure: 45, security: 25, data: 20 }, traits: ['高速実装'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-002', name: '田中 美咲', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 70, skills: { web: 55, mobile: 45, infrastructure: 25, security: 20, data: 15 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-003', name: '鈴木 健', role: 'engineer', level: 2, salary: 350_000, fatigue: 0, satisfaction: 70, skills: { web: 35, mobile: 20, infrastructure: 65, security: 40, data: 25 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-004', name: '高橋 玲奈', role: 'sales', level: 2, salary: 340_000, fatigue: 0, satisfaction: 70, skills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }, traits: ['ムードメーカー'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-005', name: '山田 翔', role: 'engineer', level: 3, salary: 440_000, fatigue: 0, satisfaction: 72, skills: { web: 78, mobile: 35, infrastructure: 30, security: 30, data: 35 }, traits: ['メンター'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-006', name: '中島 海', role: 'engineer', level: 2, salary: 370_000, fatigue: 0, satisfaction: 69, skills: { web: 30, mobile: 20, infrastructure: 72, security: 45, data: 20 }, traits: ['レガシー職人'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-007', name: '伊藤 真央', role: 'engineer', level: 2, salary: 360_000, fatigue: 0, satisfaction: 74, skills: { web: 42, mobile: 68, infrastructure: 25, security: 20, data: 30 }, traits: ['新技術好き'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-008', name: '加藤 恒一', role: 'sales', level: 3, salary: 410_000, fatigue: 0, satisfaction: 71, skills: { web: 0, mobile: 0, infrastructure: 0, security: 0, data: 0 }, traits: ['交渉上手'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-009', name: '森田 恒一', role: 'pm', level: 3, salary: 490_000, fatigue: 0, satisfaction: 70, skills: { web: 45, mobile: 25, infrastructure: 40, security: 30, data: 25 }, traits: ['火消し屋'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
+    { id: 'emp-010', name: '吉田 紗季', role: 'pm', level: 2, salary: 430_000, fatigue: 0, satisfaction: 73, skills: { web: 50, mobile: 35, infrastructure: 30, security: 25, data: 30 }, traits: ['完璧主義'], experience: 0, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null },
   ],
   offers: openingOffers,
   projects: [],
@@ -860,6 +1028,7 @@ export const createInitialState = (seed: number = DEFAULT_SEED): GameState => {
   lastSalesWeek: 0,
   loan: NO_LOAN,
   receivables: [],
+  ipo: null,
   marketBatch: 1,
   logs: ['創業しました。案件を選び、エンジニアを配置してください。'],
   gameOverReason: null,
@@ -911,7 +1080,7 @@ export const acceptProject = (state: GameState, projectId: string): GameState =>
  * 3箇所に書き分けると、強調表示だけが実態からずれる。
  */
 export const isAvailableForAssignment = (employee: Employee): boolean =>
-  !employee.assignedProjectId && !employee.training && employee.role !== 'sales'
+  !employee.assignedProjectId && !employee.training && !employee.internalWork && employee.role !== 'sales'
 
 /**
  * 営業が稼働扱いか。営業は案件へ配置できないため、営業活動そのものを仕事とみなす。
@@ -920,6 +1089,95 @@ export const isAvailableForAssignment = (employee: Employee): boolean =>
  */
 export const isSalesActive = (state: GameState): boolean =>
   state.week - state.lastSalesWeek <= SATISFACTION_EFFECTS.idleWeeksBeforePenalty
+
+/**
+ * 上場する。新株を発行して市場から資金を調達する。
+ * 引っ越しと同じく不可逆で、以後は株価が毎週動き、決算にも反映される。
+ */
+export const goPublic = (state: GameState): GameState => {
+  if (isGameOver(state)) return state
+  const { blockers, raise } = ipoStatus(state)
+  if (blockers.length > 0) return state
+
+  // 上場時の株価は理論時価総額を発行済株式数で割ったもの
+  const offerPrice = Math.max(1, Math.round(fairMarketCap(state) / IPO.shares))
+  return {
+    ...state,
+    cash: state.cash + raise,
+    ipo: {
+      listedWeek: state.week,
+      shares: Math.round(IPO.shares * (1 + IPO.raiseRatio)),
+      sharePrice: offerPrice,
+      offerPrice,
+      raised: raise,
+      peakPrice: offerPrice,
+    },
+    logs: addLog(state, `株式を公開しました。公開価格 ${formatYen(offerPrice)}・時価総額 ${formatYen(fairMarketCap(state))}、`
+      + `新株発行により ${formatYen(raise)} を調達しました。`),
+  }
+}
+
+/**
+ * 上場後の週次の株価。
+ *
+ * 値動きそのものは確率的だが、上がる確率は「理論株価との乖離」と
+ * 「その週の業績シグナル」で条件付ける。だから割安なら戻りやすく、
+ * 炎上や離職が続けば下がりやすい。単なるランダムウォークにはしない。
+ */
+export const nextSharePrice = (
+  state: GameState,
+  ipo: Ipo,
+  signal: { failedThisWeek: number; resignedThisWeek: number; overdueThisWeek: number },
+  rng: Rng,
+): { sharePrice: number; rng: Rng } => {
+  const roll = roller(rng)
+  const fairPrice = Math.max(1, fairMarketCap(state) / ipo.shares)
+  // 理論値より安ければ上がりやすく、高ければ下がりやすい
+  const gap = clamp((fairPrice - ipo.sharePrice) / ipo.sharePrice, -1, 1)
+  const shock = signal.failedThisWeek * 0.18 + signal.resignedThisWeek * 0.06 + signal.overdueThisWeek * 0.03
+  const upChance = clamp(0.5 + gap * IPO.reversionStrength - shock, 0.1, 0.9)
+
+  const magnitude = IPO.weeklyVolatility * (0.4 + roll.next())
+  const moved = roll.chance(upChance)
+    ? ipo.sharePrice * (1 + magnitude)
+    : ipo.sharePrice * (1 - magnitude)
+  return { sharePrice: Math.max(1, Math.round(moved)), rng: roll.state() }
+}
+
+/**
+ * 社内改善（リファクタリング）へ回す。案件には参画しないが、全社の技術的負債を毎週減らす。
+ * 稼ぐ人と直す人の配分が、規模が大きいほど重い判断になる。
+ */
+export const assignRefactoring = (state: GameState, employeeId: string): GameState => {
+  if (isGameOver(state)) return state
+  const employee = state.employees.find((person) => person.id === employeeId)
+  // 負債を直せるのは実装する人。営業は対象外
+  if (!employee || employee.role === 'sales') return state
+  if (employee.assignedProjectId || employee.training || employee.internalWork) return state
+
+  return {
+    ...state,
+    employees: state.employees.map((person) => person.id === employeeId
+      ? { ...person, internalWork: 'refactoring' as const, idleWeeks: 0 }
+      : person),
+    logs: addLog(state, `${employee.name} を社内改善へ回しました（全社の技術的負債を毎週 -${(employee.level * COMPANY_DEBT.reductionPerLevel).toFixed(1)}）。`),
+  }
+}
+
+/** 社内改善から外して待機へ戻す。 */
+export const leaveRefactoring = (state: GameState, employeeId: string): GameState => {
+  if (isGameOver(state)) return state
+  const employee = state.employees.find((person) => person.id === employeeId)
+  if (!employee || employee.internalWork === null) return state
+
+  return {
+    ...state,
+    employees: state.employees.map((person) => person.id === employeeId
+      ? { ...person, internalWork: null, idleWeeks: 0 }
+      : person),
+    logs: addLog(state, `${employee.name} を社内改善から外しました。`),
+  }
+}
 
 export const assignEmployee = (state: GameState, projectId: string, employeeId: string): GameState => {
   if (isGameOver(state)) return state
@@ -985,7 +1243,7 @@ export const hireCandidate = (state: GameState, candidateId: string): GameState 
   const hiringCost = candidate ? candidate.joiningBonus + candidate.hiringFee : 0
   if (!candidate || state.employees.length >= officeCapacity(state.companyLevel) || state.cash < hiringCost) return state
 
-  const employee: Employee = { ...candidate, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null }
+  const employee: Employee = { ...candidate, assignedProjectId: null, training: null, idleWeeks: 0, specialty: null, internalWork: null }
   return {
     ...state,
     cash: state.cash - hiringCost,
@@ -1294,7 +1552,7 @@ export const startTraining = (state: GameState, employeeId: string, program: Tra
 
   const employee = state.employees.find((person) => person.id === employeeId)
   const definition = TRAINING_PROGRAMS[program]
-  if (!employee || employee.assignedProjectId || employee.training) return state
+  if (!employee || employee.assignedProjectId || employee.training || employee.internalWork) return state
   if (!trainingImprovesEmployee(employee, program)) return state
   if (state.cash < definition.cost) return state
 
@@ -1465,8 +1723,13 @@ export const advanceWeek = (state: GameState): GameState => {
     }, 0)
     const team = teamModifier(engineers.length, project.recommendedPeople)
     const pmModifier = pmProgressModifier(pmLevel) * missingPmModifier(project, pmLevel)
-    const progressGain = baseProgress * team * pmModifier * effect.progressModifier * emergencyProgressModifier
-    const qualityTarget = clamp(effect.qualityTarget + teamQualityBonus(engineers, project), 0, 100)
+    // 全社の技術的負債は、個々の案件の外側から全案件の足を引っ張る
+    const debtDrag = companyDebtProgressModifier(state.technicalDebt)
+    const progressGain = baseProgress * team * pmModifier * effect.progressModifier * emergencyProgressModifier * debtDrag
+    const qualityTarget = clamp(
+      effect.qualityTarget + teamQualityBonus(engineers, project) - companyDebtQualityPenalty(state.technicalDebt),
+      0, 100,
+    )
 
     const updated = {
       ...project,
@@ -1585,6 +1848,14 @@ export const advanceWeek = (state: GameState): GameState => {
       0)
     }
 
+    // 社内改善は「仕事」。干されている判定にせず、疲労も稼働並みに扱う
+    if (employee.internalWork === 'refactoring') {
+      return withSatisfaction({
+        ...applyExperience(employee, EXPERIENCE_PER_REFACTORING_WEEK),
+        fatigue: clamp(employee.fatigue - 3, 0, 100),
+      }, SATISFACTION_EFFECTS.targets.none, 0, 0)
+    }
+
     // 営業は案件へ配置できないため、営業活動そのものを稼働とみなす。
     // そうしないと役割上の理由だけで「干されている」判定になり、必ず離職してしまう。
     const salesRecentlyWorked = employee.role === 'sales' && isSalesActive(state)
@@ -1696,16 +1967,51 @@ export const advanceWeek = (state: GameState): GameState => {
     ? createCandidates(state.companyLevel, state.marketBatch + nextWeek, reputation, roll.state())
     : { candidates: state.candidates, rng: roll.state() }
   const activeProjects = projects.filter(isProjectActive)
-  const companyDebt = activeProjects.length === 0
-    ? Math.max(0, state.technicalDebt - 2)
-    : clamp(state.technicalDebt * 0.8 + activeProjects.reduce((total, project) => total + project.technicalDebt, 0) / activeProjects.length * 0.2, 0, 100)
-  const advanced: GameState = {
+  /*
+   * 旧実装は進行中案件の「平均」負債へ指数移動平均で収束していたため、
+   * 案件を普通に回していれば勝手に下がり、返済という判断が存在しなかった。
+   * 流入を件数の合計にすることで、抱える案件が多いほど負債が溜まる。
+   * 減らすには社内改善へ人を回すしかない。
+   */
+  const debtInflow = companyDebtInflow(projects)
+  const debtRepayment = refactoringPower(remaining)
+  const companyDebt = activeProjects.length === 0 && debtInflow === 0
+    ? Math.max(0, state.technicalDebt - COMPANY_DEBT.idleDecay - debtRepayment)
+    : clamp(state.technicalDebt + debtInflow - debtRepayment, 0, 100)
+  const settledThisWeek = settled.filter((project) => project.status === 'failed').length
+  const priced: GameState = {
     ...state,
     week: nextWeek, cash, totalRevenue, totalExpense, reputation, loan, receivables,
     technicalDebt: companyDebt, employees: remaining, projects: openProjects, candidates: refreshed.candidates, rng: refreshed.rng, results,
     cashHistory: [...state.cashHistory, cash].slice(-CASH_HISTORY_WEEKS),
     logs, gameOverReason, gameOutcome,
   }
+
+  // 株価はその週の結果が確定してから動かす。理論値との乖離と週の成績で上昇確率が決まる
+  const advanced: GameState = priced.ipo === null ? priced : (() => {
+    const listed = priced.ipo
+    const next = nextSharePrice(priced, listed, {
+      failedThisWeek: settledThisWeek,
+      resignedThisWeek,
+      overdueThisWeek,
+    }, priced.rng)
+
+    // 公開価格を大きく割り込むと上場廃止。上場は到達点ではなく、維持するもの
+    if (next.sharePrice < listed.offerPrice * IPO.delistingRatio) {
+      return {
+        ...priced,
+        rng: next.rng,
+        ipo: null,
+        reputation: clamp(priced.reputation - 15, 0, 100),
+        logs: addLog({ ...priced, logs }, `株価が公開価格の${Math.round(IPO.delistingRatio * 100)}%を割り込み、上場廃止となりました。`),
+      }
+    }
+    return {
+      ...priced,
+      rng: next.rng,
+      ipo: { ...listed, sharePrice: next.sharePrice, peakPrice: Math.max(listed.peakPrice, next.sharePrice) },
+    }
+  })()
 
   // 決着した週にはイベントを出さない。次の週へ進めなくなるため
   if (gameOverReason !== null) return advanced

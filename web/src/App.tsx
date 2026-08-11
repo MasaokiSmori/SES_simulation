@@ -63,12 +63,23 @@ import {
   candidateCount,
   companyLevelDefinition,
   monthlyFixedCost,
+  COMPANY_DEBT,
+  companyDebtInflow,
+  companyDebtProgressModifier,
+  refactoringPower,
+  assignRefactoring,
+  leaveRefactoring,
   LOAN,
   loanLimit,
   borrowableAmount,
   borrowMoney,
   repayLoan,
   monthlyLoanPayment,
+  IPO,
+  ipoStatus,
+  goPublic,
+  marketCap,
+  fairMarketCap,
   moveOffice,
   officeCapacity,
   officeMoveStatus,
@@ -276,6 +287,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
   const [game, setGame] = useState(() => initialGame ?? createInitialState(createSeed()))
   const [saveOpen, setSaveOpen] = useState(false)
   const [loanOpen, setLoanOpen] = useState(false)
+  const [ipoOpen, setIpoOpen] = useState(false)
   const [loanAmount, setLoanAmount] = useState('')
   const [slots, setSlots] = useState<SlotStatus[]>([])
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
@@ -285,9 +297,11 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
   const [tutorialOpen, setTutorialOpen] = useState(false)
   const closeSave = useCallback(() => setSaveOpen(false), [])
   const closeLoan = useCallback(() => setLoanOpen(false), [])
+  const closeIpo = useCallback(() => setIpoOpen(false), [])
   const noop = useCallback(() => {}, [])
   const saveRef = useModal(saveOpen, closeSave)
   const loanRef = useModal(loanOpen, closeLoan)
+  const ipoRef = useModal(ipoOpen, closeIpo)
   // イベントは回答するまで閉じられないので、Escape は無効にしてフォーカスだけ閉じ込める
   const eventRef = useModal(Boolean(game.pendingEvent), noop, { dismissible: false })
   /** 追加された要素まで帯を送る。押しても画面外に足されるだけだと反応が無いように見える */
@@ -617,9 +631,14 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
   // いま何をすべきかを状況から一言で出す。常時同じ文言だと初見の助けにならない
   const unstaffed = activeProjects.filter((project) =>
     !game.employees.some((employee) => employee.assignedProjectId === project.id && employee.role === 'engineer'))
+  const debtInflow = companyDebtInflow(game.projects)
+  const debtRepayment = refactoringPower(game.employees)
+  const debtNet = debtInflow - debtRepayment
   const nextStepHint = game.pendingEvent
     ? 'できごとが発生しています。対応を選んでください。'
-    : activeProjects.length === 0
+    : game.technicalDebt > COMPANY_DEBT.penaltyThreshold && debtNet > 0
+      ? `技術的負債 ${Math.round(game.technicalDebt)} が全案件の進捗を ${Math.round((1 - companyDebtProgressModifier(game.technicalDebt)) * 100)}% 落としています。社員を「社内改善」へ回してください。`
+      : activeProjects.length === 0
       ? '「案件候補」から案件を受注しましょう。着手金がすぐ入ります。'
       : unstaffed.length > 0
         ? `「${unstaffed[0].name}」に技術者が配置されていません。進捗しません。`
@@ -676,13 +695,37 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
       */}
       {/* 週送りはステータスと並べて上部に固定する。スクロールしても押せて、変化した数値がそのまま視界に入る */}
       <div className="turn-bar">
-        <section className="stat-grid" aria-label="会社ステータス">
+        <section className={`stat-grid${game.ipo ? ' listed' : ''}`} aria-label="会社ステータス">
           <div><span>第 {game.week} 週 ・ Lv.{game.companyLevel}</span><strong>{level.name}</strong></div>
           <div><span>現金</span><strong>{formatYen(game.cash)}</strong></div>
           <div className="stat-wrap"><span>売上 / 利益</span><strong>{formatYen(game.totalRevenue)} / {formatYen(profit)}</strong></div>
           <div><span>次回固定費</span><strong>{formatYen(nextFixedCost)}</strong></div>
-          <div title={`評判により、営業活動の案件候補 +${reputation.offerCountBonus}件、報酬 ×${reputation.rewardMultiplier.toFixed(2)}、採用候補スキル +${reputation.candidateSkillBonus} になります。`}><span>評判 / 技術的負債</span><strong>{game.reputation} / {Math.round(game.technicalDebt)}</strong></div>
+          <div className="stat-wrap" title={`評判により、営業活動の案件候補 +${reputation.offerCountBonus}件、報酬 ×${reputation.rewardMultiplier.toFixed(2)}、採用候補スキル +${reputation.candidateSkillBonus} になります。\n\n`
+            + `技術的負債：進行中案件から +${debtInflow.toFixed(1)}/週、社内改善で -${debtRepayment.toFixed(1)}/週（差引 ${debtNet >= 0 ? '+' : ''}${debtNet.toFixed(1)}）。\n`
+            + `${COMPANY_DEBT.penaltyThreshold} を超えると全案件の進捗と品質が落ちます（現在 進捗 ×${companyDebtProgressModifier(game.technicalDebt).toFixed(2)}）。`}>
+            <span>評判 / 技術的負債</span>
+            <strong>
+              {/* 「20 / 0」が途中で折り返さないよう、数値の組は分割させない */}
+              <span className="stat-pair">
+                {game.reputation} / <span className={game.technicalDebt > COMPANY_DEBT.penaltyThreshold ? 'metric-warn' : undefined}>{Math.round(game.technicalDebt)}</span>
+              </span>
+              {debtNet !== 0 && <span className="debt-rate">{debtNet > 0 ? '▲' : '▼'}{Math.abs(debtNet).toFixed(1)}</span>}
+            </strong>
+          </div>
           <div><span>社員満足</span><strong>{averageSatisfaction}</strong></div>
+          {game.ipo && (
+            <div
+              className="stat-wrap"
+              title={`公開価格 ${formatYen(game.ipo.offerPrice)}・最高値 ${formatYen(game.ipo.peakPrice)}\n`
+                + `時価総額 ${formatYen(marketCap(game))}（発行済 ${game.ipo.shares.toLocaleString()}株）\n`
+                + `公開価格の${Math.round(IPO.delistingRatio * 100)}%を割り込むと上場廃止です`}
+            >
+              <span>株価 / 公開価格比</span>
+              <strong className={game.ipo.sharePrice >= game.ipo.offerPrice ? 'stock-up' : 'stock-down'}>
+                {formatYen(game.ipo.sharePrice)} / {(game.ipo.sharePrice / game.ipo.offerPrice).toFixed(2)}倍
+              </strong>
+            </div>
+          )}
         </section>
         <div className="office-compact">
           <span className="office-seats">席 {game.employees.length}/{capacity}</span>
@@ -752,6 +795,13 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
             >
               融資
             </button>
+            <button
+              type="button"
+              className={game.ipo === null && ipoStatus(game).blockers.length === 0 ? 'primary' : 'secondary'}
+              onClick={() => setIpoOpen(true)}
+            >
+              {game.ipo === null ? '上場' : '株価'}
+            </button>
             <button type="button" className="secondary" onClick={() => setTutorialOpen(true)}>遊び方</button>
             <button type="button" className="secondary" onClick={resetGame}>新規ゲーム</button>
             <button type="button" className="primary" onClick={openSaveDialog}>保存 / 再開</button>
@@ -786,6 +836,12 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
               ['評判', `${ending.summary.reputation}`],
               ['技術的負債', `${ending.summary.technicalDebt}`],
               ['専門職', `${ending.summary.specialists} 人`],
+              ...(ending.summary.marketCap > 0
+                ? [
+                  ['時価総額', formatYen(ending.summary.marketCap)] as [string, string],
+                  ['株価（公開価格比）', `${(ending.summary.priceGrowth).toFixed(2)} 倍`] as [string, string],
+                ]
+                : []),
             ] as [string, string][]).map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
@@ -843,6 +899,102 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
         </div>
       )}
 
+
+      {ipoOpen && (() => {
+        const status = ipoStatus(game)
+        const listed = game.ipo
+        return (
+          <div className="modal-backdrop" role="presentation" onClick={closeIpo}>
+            <section
+              ref={ipoRef as React.RefObject<HTMLElement>}
+              className="modal ipo-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="ipo-dialog-title"
+              tabIndex={-1}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="modal-heading">
+                <h2 id="ipo-dialog-title">{listed ? '株式市場' : '株式公開（IPO）'}</h2>
+                <button type="button" onClick={closeIpo}>閉じる</button>
+              </div>
+
+              {listed ? (
+                <>
+                  <dl className="loan-figures">
+                    <div>
+                      <dt>株価</dt>
+                      <dd className={listed.sharePrice >= listed.offerPrice ? 'stock-up' : 'stock-down'}>
+                        {formatYen(listed.sharePrice)}
+                        <span className="muted">公開価格 {formatYen(listed.offerPrice)} の {(listed.sharePrice / listed.offerPrice).toFixed(2)}倍</span>
+                      </dd>
+                    </div>
+                    <div><dt>時価総額</dt><dd>{formatYen(marketCap(game))}<span className="muted">発行済 {listed.shares.toLocaleString()}株</span></dd></div>
+                    <div><dt>理論時価総額</dt><dd>{formatYen(Math.round(fairMarketCap(game)))}<span className="muted">株価はここへ引き寄せられます</span></dd></div>
+                    <div><dt>最高株価</dt><dd>{formatYen(listed.peakPrice)}</dd></div>
+                    <div><dt>調達額</dt><dd>{formatYen(listed.raised)}<span className="muted">第{listed.listedWeek}週に上場</span></dd></div>
+                  </dl>
+                  <p className="modal-note">
+                    株価は毎週動きます。上がる確率は<strong>理論時価総額との乖離</strong>と、
+                    その週の<strong>失敗案件・退職者・納期超過</strong>で決まります。
+                    利益・評判・社員満足を保てば理論値が上がり、株価もついてきます。
+                    <br />
+                    公開価格の <strong>{Math.round(IPO.delistingRatio * 100)}%</strong> を割り込むと上場廃止です
+                    （下限 {formatYen(Math.round(listed.offerPrice * IPO.delistingRatio))}）。
+                  </p>
+                </>
+              ) : (
+                <>
+                  <dl className="loan-figures">
+                    <div><dt>理論時価総額</dt><dd>{formatYen(Math.round(fairMarketCap(game)))}</dd></div>
+                    <div>
+                      <dt>調達できる額</dt>
+                      <dd>{formatYen(status.raise)}<span className="muted">新株発行 {Math.round(IPO.raiseRatio * 100)}%</span></dd>
+                    </div>
+                  </dl>
+
+                  {status.blockers.length > 0 ? (
+                    <p className="modal-message">
+                      <strong>未達の条件</strong>
+                      <br />
+                      {status.blockers.join(' / ')}
+                    </p>
+                  ) : (
+                    <p className="modal-message">条件を満たしています。上場できます。</p>
+                  )}
+
+                  <div className="loan-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={status.blockers.length > 0}
+                      onClick={() => {
+                        if (window.confirm(`株式を公開します。${formatYen(status.raise)} を調達しますが、株式数が${Math.round(IPO.raiseRatio * 100)}%増え、以後は株価が毎週動きます。取り消せません。`)) {
+                          setGame(goPublic)
+                          setIpoOpen(false)
+                        }
+                      }}
+                    >
+                      上場する
+                    </button>
+                  </div>
+
+                  <p className="modal-note">
+                    条件：会社レベル{IPO.requiredCompanyLevel} ・ 評判{IPO.requiredReputation}以上 ・
+                    累計売上 {formatYen(IPO.requiredTotalRevenue)}以上 ・
+                    失敗案件が納品数の{Math.round(IPO.maxFailureRate * 100)}%以下 ・
+                    借入残債が月次固定費{IPO.maxDebtMonths}か月分以内。
+                    <br />
+                    上場は<strong>到達点ではありません</strong>。株価は毎週動き、公開価格の
+                    {Math.round(IPO.delistingRatio * 100)}%を割り込むと上場廃止になります。
+                    時価総額と株価の伸びは最終評価に加算されます。
+                  </p>
+                </>
+              )}
+            </section>
+          </div>
+        )
+      })()}
 
       {loanOpen && (() => {
         const limit = loanLimit(game)
@@ -1105,6 +1257,8 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                         ? `研修中（残り${employee.training.remainingWeeks}週）`
                         : employee.assignedProjectId
                           ? '案件に参画中'
+                          : employee.internalWork === 'refactoring'
+                            ? <span className="refactor-badge">社内改善中</span>
                           // 営業は案件へ配置できないので「待機中」は実態と違う。営業活動が続いているかを出す
                           : employee.role === 'sales'
                             ? salesActive
@@ -1115,21 +1269,35 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                     </p>
                     {employee.assignedProjectId && (
                       <p className="assignment-note">
-                        <span className="assignment-badge">参画中</span>
-                        {assignedProject ? `「${assignedProject.name}」` : '案件'}
+                        <span className="assignment-badge" title="案件に参画中は研修・休暇・社内改善を受けられません。先に解除してください">参画中</span>
+                        <span className="assignment-target" title={assignedProject ? assignedProject.name : '案件'}>
+                          {assignedProject ? assignedProject.name : '案件'}
+                        </span>
                         <button
                           type="button"
                           className="unassign-button"
                           title="待機に戻します。研修を受けさせる場合は先に解除してください"
                           onClick={() => setGame((current) => unassignEmployee(current, employee.id))}
                         >
-                          配置解除
+                          解除
                         </button>
                       </p>
                     )}
-                    {employee.assignedProjectId && (
-                      <p className="muted training-locked">案件に参画中は研修を受けられません。</p>
+                    {employee.internalWork === 'refactoring' && (
+                      <p className="assignment-note">
+                        <span className="refactor-badge">社内改善</span>
+                        <span className="assignment-target">負債 -{(employee.level * COMPANY_DEBT.reductionPerLevel).toFixed(1)}/週</span>
+                        <button
+                          type="button"
+                          className="unassign-button"
+                          title="待機に戻します。案件へ配置するには先に外してください"
+                          onClick={() => setGame((current) => leaveRefactoring(current, employee.id))}
+                        >
+                          解除
+                        </button>
+                      </p>
                     )}
+
                     {atRiskOfLeaving && (
                       <p className="quit-warning">
                         退職の兆候があります（満足 {Math.round(employee.satisfaction)}・疲労 {employee.fatigue}）。
@@ -1202,6 +1370,17 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                           )
                         })}
                       </div>
+                      {/* 社内改善は研修ではないが、待機中の社員に対する選択肢として同じ引き出しに置く */}
+                      {employee.role !== 'sales' && (
+                        <button
+                          className="refactor-button"
+                          type="button"
+                          title={`全社の技術的負債を毎週 -${(employee.level * COMPANY_DEBT.reductionPerLevel).toFixed(1)} します。期間中は案件へ配置できません`}
+                          onClick={() => setGame((current) => assignRefactoring(current, employee.id))}
+                        >
+                          社内改善へ <span className="training-gain">負債 -{(employee.level * COMPANY_DEBT.reductionPerLevel).toFixed(1)}/週</span>
+                        </button>
+                      )}
                       </details>
                     )}
                     <button
