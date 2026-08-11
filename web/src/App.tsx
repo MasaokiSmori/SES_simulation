@@ -27,6 +27,8 @@ import {
   experienceForNextLevel,
   hireCandidate,
   isProjectActive,
+  isAvailableForAssignment,
+  isSalesActive,
   projectProgress,
   searchProjects,
   setProjectOvertime,
@@ -40,10 +42,13 @@ import {
   missingPmModifier,
   PM_EFFECTS,
   availableTrainingPrograms,
-  CLOUD_COST_PER_ACTIVE_PROJECT,
   MAX_LEVEL,
+  SATISFACTION_EFFECTS,
+  WEEKLY_FATIGUE_RECOVERY,
+  FATIGUE_PENALTY_FROM,
   SATISFACTION_WARNING,
   SKILL_KEYS,
+  skillCeiling,
   SPECIALTY_TITLES,
   CAREER,
   availableSpecialties,
@@ -55,11 +60,18 @@ import {
   SEVERANCE_MONTHS,
   severancePay,
   TRAINING_PROGRAMS,
+  candidateCount,
   companyLevelDefinition,
+  monthlyFixedCost,
+  LOAN,
+  loanLimit,
+  borrowableAmount,
+  borrowMoney,
+  repayLoan,
+  monthlyLoanPayment,
   moveOffice,
   officeCapacity,
   officeMoveStatus,
-  rentPerMonth,
   reputationEffect,
   TRAIT_EFFECT_DESCRIPTIONS,
   type DevelopmentPolicy,
@@ -105,6 +117,7 @@ const signed = (value: number) => (value > 0 ? `+${value.toLocaleString()}` : va
 /** イベント効果をプレイヤー向けの言葉にする。ホワイトリストと1対1で対応させる。 */
 const effectLabel: Record<EventEffectType, string> = {
   cash: '現金',
+  deferredCash: '入金の先送り',
   reputation: '評判',
   companyDebt: '会社の技術的負債',
   projectProgress: '案件の進捗',
@@ -133,6 +146,7 @@ const trainingLabel: Record<TrainingProgram, string> = {
   negotiation: '商談研修',
   management: 'マネジメント研修',
   leadership: 'リーダー研修',
+  vacation: '休暇を付与',
 }
 
 /** エンジニア以外はスキルが成果に使われないため、社員カードでも表示しない */
@@ -261,18 +275,19 @@ function ScrollNav({ target }: { target: React.RefObject<HTMLDivElement | null> 
 function App({ initialGame }: { initialGame?: GameState } = {}) {
   const [game, setGame] = useState(() => initialGame ?? createInitialState(createSeed()))
   const [saveOpen, setSaveOpen] = useState(false)
+  const [loanOpen, setLoanOpen] = useState(false)
+  const [loanAmount, setLoanAmount] = useState('')
   const [slots, setSlots] = useState<SlotStatus[]>([])
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [shareCopied, setShareCopied] = useState(false)
   // タイトルから入る。いきなり盤面が出るより、何のゲームか分かってから始められる
   const [screen, setScreen] = useState<'title' | 'playing'>(initialGame ? 'playing' : 'title')
   const [tutorialOpen, setTutorialOpen] = useState(false)
-  const [hiringOpen, setHiringOpen] = useState(false)
-  const closeHiring = useCallback(() => setHiringOpen(false), [])
   const closeSave = useCallback(() => setSaveOpen(false), [])
+  const closeLoan = useCallback(() => setLoanOpen(false), [])
   const noop = useCallback(() => {}, [])
-  const hiringRef = useModal(hiringOpen, closeHiring)
   const saveRef = useModal(saveOpen, closeSave)
+  const loanRef = useModal(loanOpen, closeLoan)
   // イベントは回答するまで閉じられないので、Escape は無効にしてフォーカスだけ閉じ込める
   const eventRef = useModal(Boolean(game.pendingEvent), noop, { dismissible: false })
   /** 追加された要素まで帯を送る。押しても画面外に足されるだけだと反応が無いように見える */
@@ -285,6 +300,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
   const offersRef = useRef<HTMLDivElement>(null)
   const projectsRef = useRef<HTMLDivElement>(null)
   const employeesRef = useRef<HTMLDivElement>(null)
+  const candidatesRef = useRef<HTMLDivElement>(null)
   const [titleMessage, setTitleMessage] = useState<string | null>(null)
   // 週送りで状態が変わったときだけオートセーブしたいので、直前の週を覚えておく
   const lastAutosavedWeek = useRef(game.week)
@@ -372,7 +388,9 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
     }
   }
 
-  const assignableEmployees = game.employees.filter((employee) => !employee.assignedProjectId && !employee.training && employee.role !== 'sales')
+  const assignableEmployees = game.employees.filter(isAvailableForAssignment)
+  // 営業の稼働判定は会社全体で1つ（最後の営業活動からの経過週）
+  const salesActive = isSalesActive(game)
 
   const renderCandidate = (candidate: GameState['candidates'][number]) => {
     const cost = candidate.joiningBonus + candidate.hiringFee
@@ -576,9 +594,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
   const averageSatisfaction = game.employees.length === 0
     ? 0
     : Math.round(game.employees.reduce((total, employee) => total + employee.satisfaction, 0) / game.employees.length)
-  const nextFixedCost = game.employees.reduce((total, employee) => total + employee.salary, 0)
-    + rentPerMonth(game.companyLevel)
-    + game.projects.filter((project) => project.status === 'development').length * CLOUD_COST_PER_ACTIVE_PROJECT
+  const nextFixedCost = monthlyFixedCost(game)
   const level = companyLevelDefinition(game.companyLevel)
   const capacity = officeCapacity(game.companyLevel)
   const move = officeMoveStatus(game)
@@ -710,6 +726,32 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
             ? <p className="turn-hint" aria-label="次にやること"><strong>次にやること</strong>{nextStepHint}</p>
             : <span className="turn-hint-spacer" />}
           <div className="header-actions">
+            {game.receivables.length > 0 && (
+              <span
+                className="receivable-badge"
+                title={game.receivables
+                  .map((receivable) => `第${receivable.dueWeek}週：${formatYen(receivable.amount)}（${receivable.label}）`)
+                  .join('\n')}
+              >
+                入金待ち {formatYen(game.receivables.reduce((total, receivable) => total + receivable.amount, 0))}
+                <span className="muted">第{Math.min(...game.receivables.map((receivable) => receivable.dueWeek))}週</span>
+              </span>
+            )}
+            {game.loan.principal > 0 && (
+              <span
+                className="debt-badge"
+                title={`次の月末に ${formatYen(monthlyLoanPayment(game.loan).total)}（利息 ${formatYen(monthlyLoanPayment(game.loan).interest)}）を返済します`}
+              >
+                残債 {formatYen(game.loan.principal)}
+              </span>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => { setLoanAmount(''); setLoanOpen(true) }}
+            >
+              融資
+            </button>
             <button type="button" className="secondary" onClick={() => setTutorialOpen(true)}>遊び方</button>
             <button type="button" className="secondary" onClick={resetGame}>新規ゲーム</button>
             <button type="button" className="primary" onClick={openSaveDialog}>保存 / 再開</button>
@@ -766,31 +808,6 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
 
       {tutorialOpen && <TutorialModal onClose={() => setTutorialOpen(false)} />}
 
-      {hiringOpen && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setHiringOpen(false)}>
-          <section
-            ref={hiringRef as React.RefObject<HTMLElement>}
-            className="modal hiring-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="hiring-title"
-            tabIndex={-1}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-heading">
-              <h2 id="hiring-title">採用候補</h2>
-              <button type="button" onClick={closeHiring}>閉じる</button>
-            </div>
-            <p className="modal-message">席 {game.employees.length}/{capacity}人 ・ 候補は月末に入れ替わります。</p>
-            <div className="card-list hiring-list">
-              {game.candidates.length === 0
-                ? <p className="empty">今月の候補者はいません。</p>
-                : game.candidates.map(renderCandidate)}
-            </div>
-          </section>
-        </div>
-      )}
-
       {pendingEvent && (
         <div className="modal-backdrop" role="presentation">
           <section
@@ -825,6 +842,113 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
           </section>
         </div>
       )}
+
+
+      {loanOpen && (() => {
+        const limit = loanLimit(game)
+        const available = borrowableAmount(game)
+        const payment = monthlyLoanPayment(game.loan)
+        const parsed = Math.floor(Number(loanAmount.replace(/[^0-9]/g, '')))
+        const amount = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+        const canBorrow = amount > 0 && amount <= available
+        const canRepay = amount > 0 && game.loan.principal > 0 && game.cash > 0
+        return (
+          <div className="modal-backdrop" role="presentation" onClick={closeLoan}>
+            <section
+              ref={loanRef as React.RefObject<HTMLElement>}
+              className="modal loan-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="loan-dialog-title"
+              tabIndex={-1}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="modal-heading">
+                <h2 id="loan-dialog-title">銀行融資</h2>
+                <button type="button" onClick={closeLoan}>閉じる</button>
+              </div>
+
+              {limit === 0 && (
+                <p className="modal-message">
+                  会社レベル {LOAN.requiredCompanyLevel} 以上でないと融資を受けられません（現在 Lv.{game.companyLevel}）。
+                  実績を作り、オフィスを移転してください。
+                </p>
+              )}
+
+              <dl className="loan-figures">
+                <div><dt>借入残債</dt><dd>{formatYen(game.loan.principal)}</dd></div>
+                <div><dt>あと借りられる額</dt><dd>{formatYen(available)}</dd></div>
+                <div><dt>借入上限</dt><dd>{formatYen(limit)}<span className="muted">（月次固定費 ×{LOAN.limitMultiplier}）</span></dd></div>
+                <div>
+                  <dt>次の月末の返済</dt>
+                  <dd>
+                    {formatYen(payment.total)}
+                    {payment.total > 0 && <span className="muted">（利息 {formatYen(payment.interest)}＋元本 {formatYen(payment.principal)}）</span>}
+                  </dd>
+                </div>
+              </dl>
+
+              <label className="loan-input">
+                <span>金額</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={loanAmount}
+                  placeholder="例：3000000"
+                  onChange={(event) => setLoanAmount(event.target.value)}
+                />
+              </label>
+
+              <div className="loan-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!canBorrow}
+                  title={available === 0 ? '借入枠がありません' : `${formatYen(available)} まで借りられます`}
+                  onClick={() => { setGame((current) => borrowMoney(current, amount)); setLoanAmount('') }}
+                >
+                  借りる
+                </button>
+                <button
+                  type="button"
+                  disabled={available === 0}
+                  onClick={() => setLoanAmount(String(available))}
+                >
+                  上限まで
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRepay}
+                  title={game.loan.principal === 0 ? '返済する借入がありません' : '入力した額を繰上返済します'}
+                  onClick={() => { setGame((current) => repayLoan(current, amount)); setLoanAmount('') }}
+                >
+                  返済する
+                </button>
+                <button
+                  type="button"
+                  disabled={game.loan.principal === 0}
+                  onClick={() => setLoanAmount(String(Math.min(game.loan.principal, Math.max(0, game.cash))))}
+                >
+                  返せるだけ
+                </button>
+              </div>
+
+              <p className="modal-note">
+                月末に「元本の1/12＋利息（月{(LOAN.monthlyInterestRate * 100).toFixed(0)}%）」が固定費と一緒に引かれます。
+                払えなければ倒産します。繰上返済はいつでも、好きな額をどうぞ。
+                <br />
+                残債があるうちは<strong>引っ越しと昇格ができません</strong>。
+                {game.loan.totalBorrowed > 0 && (
+                  <>
+                    <br />
+                    累計 {formatYen(game.loan.totalBorrowed)} を借り、利息を {formatYen(game.loan.totalInterest)} 払っています。
+                  </>
+                )}
+              </p>
+            </section>
+          </div>
+        )
+      })()}
 
       {saveOpen && (
         <div className="modal-backdrop" role="presentation" onClick={() => setSaveOpen(false)}>
@@ -930,9 +1054,6 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
             <h2>社員</h2>
             <div className="section-actions">
               <span>{game.employees.length}/{capacity}人</span>
-              <button className="small-action" type="button" onClick={() => setHiringOpen(true)}>
-                採用候補 {game.candidates.length}人
-              </button>
               <ScrollNav target={employeesRef} />
             </div>
           </div>
@@ -947,8 +1068,10 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
               const promotable = availableSpecialties(employee)
               // 退職兆候（spec 5.5）。満足度が低いか疲労が高い社員をプレイヤーへ予告する
               const atRiskOfLeaving = employee.satisfaction < SATISFACTION_WARNING || employee.fatigue > 80
+              // 配置できるのに遊んでいる社員は、給与だけ出ていく。帯を横に流し読みしても拾えるようにする
+              const idle = isAvailableForAssignment(employee)
               return (
-                <article className="employee-card" key={employee.id}>
+                <article className={`employee-card${idle ? ' idle' : ''}`} key={employee.id}>
                   <div className={`avatar ${employee.role}`}>{employee.name.slice(0, 1)}</div>
                   <div className="employee-body">
                     <h3>{employee.name}</h3>
@@ -969,10 +1092,26 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                       <div className="experience-fill" style={{ width: `${maxed ? 100 : (employee.experience / nextLevelAt) * 100}%` }} />
                     </div>
                     <p className="metrics">
-                      {maxed ? '経験値 上限' : `経験値 ${Math.round(employee.experience)}/${nextLevelAt}`} ・ 疲労 {employee.fatigue} ・ 満足 {Math.round(employee.satisfaction)} ・{' '}
+                      {maxed ? '経験値 上限' : `経験値 ${Math.round(employee.experience)}/${nextLevelAt}`} ・{' '}
+                      <span
+                        className={employee.fatigue > FATIGUE_PENALTY_FROM ? 'metric-warn' : undefined}
+                        title={`疲労 ${employee.fatigue}。${FATIGUE_PENALTY_FROM}を超えると進捗が落ちます（100で ×0.70）。`
+                          + `\n待機中・研修中・休暇中は毎週 -${WEEKLY_FATIGUE_RECOVERY}、残業なしで稼働中も回復します。`
+                          + `\n「休暇を付与」なら1週で -${WEEKLY_FATIGUE_RECOVERY + TRAINING_PROGRAMS.vacation.fatigueRelief}。`}
+                      >
+                        疲労 {employee.fatigue}
+                      </span> ・ 満足 {Math.round(employee.satisfaction)} ・{' '}
                       {employee.training
                         ? `研修中（残り${employee.training.remainingWeeks}週）`
-                        : employee.assignedProjectId ? '案件に参画中' : '待機中'}
+                        : employee.assignedProjectId
+                          ? '案件に参画中'
+                          // 営業は案件へ配置できないので「待機中」は実態と違う。営業活動が続いているかを出す
+                          : employee.role === 'sales'
+                            ? salesActive
+                              ? <span className="active-badge" title={`営業活動から${game.week - game.lastSalesWeek}週。${SATISFACTION_EFFECTS.idleWeeksBeforePenalty}週を超えると満足度が下がり始めます`}>営業活動中</span>
+                              : <span className="stale-badge" title={`最後の営業活動から${game.week - game.lastSalesWeek}週が経ち、満足度が下がり続けています。営業活動を実施してください`}>商談が途切れています</span>
+                            // 枠の色だけに意味を持たせない。色が見えなくても文字で分かるようにする
+                            : <span className="idle-badge">待機中</span>}
                     </p>
                     {employee.assignedProjectId && (
                       <p className="assignment-note">
@@ -1028,7 +1167,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                     )}
                     {canTrain && (
                       <details className="card-drawer">
-                        <summary>育成<span className="drawer-count">研修 / {availableTrainingPrograms(employee.role).length}種</span></summary>
+                        <summary>育成<span className="drawer-count">研修・休暇 / {availableTrainingPrograms(employee.role).length}種</span></summary>
                       <div className="training-buttons">
                         {availableTrainingPrograms(employee.role).map((key) => {
                           const label = trainingLabel[key]
@@ -1036,11 +1175,18 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                           const affordable = game.cash >= definition.cost
                           const improves = trainingImprovesEmployee(employee, key)
                           // 何度でも受けられるので、今回どこまで伸びるかをボタンに出す
-                          const gain = definition.skill
-                            ? `${Math.round(employee.skills[definition.skill])}→${Math.min(100, Math.round(employee.skills[definition.skill]) + definition.skillGain)}`
-                            : `経験+${definition.experienceGain}`
+                          const totalRelief = WEEKLY_FATIGUE_RECOVERY + definition.fatigueRelief
+                          const gain = definition.fatigueRelief > 0
+                            ? `疲労 ${employee.fatigue}→${Math.max(0, employee.fatigue - totalRelief)}`
+                            : definition.skill
+                              // 上限を100で決め打ちすると、専門職（上限115）が「111→100」と
+                              // 下がるように見える。実際の伸びは skillCeiling が決める
+                              ? `${Math.round(employee.skills[definition.skill])}→${Math.min(skillCeiling(employee, definition.skill), Math.round(employee.skills[definition.skill]) + definition.skillGain)}`
+                              : `経験+${definition.experienceGain}`
                           const reason = !improves
-                            ? (definition.skill ? 'このスキルは上限に達しています' : 'レベルが上限に達しています')
+                            ? (definition.fatigueRelief > 0
+                              ? '疲労がないため休暇は不要です'
+                              : definition.skill ? 'このスキルは上限に達しています' : 'レベルが上限に達しています')
                             : !affordable ? '資金が足りません'
                               : `${formatYen(definition.cost)} / ${definition.weeks}週。期間中は案件へ配置できません`
                           return (
@@ -1078,6 +1224,23 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
           </div>
         </section>
 
+        {/* 採用候補は社員の隣。全幅で4本目の帯にすると1画面に収まらなくなる */}
+        <section className="column candidates-column">
+          <div className="section-heading">
+            <h2>採用候補</h2>
+            <div className="section-actions">
+              <span title={`Lv.${game.companyLevel} は毎月 ${candidateCount(game.companyLevel)}人。候補は月末に入れ替わります`}>
+                {game.candidates.length}人 ・ 席 {game.employees.length}/{capacity}
+              </span>
+              <ScrollNav target={candidatesRef} />
+            </div>
+          </div>
+          <div className="card-list" ref={candidatesRef} tabIndex={0} role="group" aria-label="採用候補（横スクロール）">
+            {game.candidates.length === 0
+              ? <p className="empty">今月の候補者はいません。</p>
+              : game.candidates.map(renderCandidate)}
+          </div>
+        </section>
 
         <details className="log-panel">
           <summary>

@@ -81,3 +81,80 @@ test('引っ越しの未達条件が上部バーの中に収まる', async ({ pa
   const box = await blockers.boundingBox()
   expect(box!.x + box!.width).toBeLessThanOrEqual(bar!.x + bar!.width + 1)
 })
+
+test('待機中の技術者はカードの枠が変わる', async ({ page }) => {
+  const idle = page.locator('.employee-card.idle').first()
+  const busy = page.locator('.employee-card:not(.idle)').first() // 営業（案件へ配置できない）
+
+  await expect(idle).toBeVisible()
+  const style = (target: typeof idle) => target.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { border: cs.borderLeftColor, width: cs.borderLeftWidth, bg: cs.backgroundColor, box: Math.round(el.getBoundingClientRect().width) }
+  })
+  const [a, b] = await Promise.all([style(idle), style(busy)])
+
+  // 実際に色が違う（CSSが当たっていないと同じ値になる）
+  expect(a.border).not.toBe(b.border)
+  expect(a.bg).not.toBe(b.bg)
+  // border-box なので左帯を足してもカード幅は変わらない
+  expect(a.box).toBe(b.box)
+  await expect(idle.locator('.idle-badge')).toHaveText('待機中')
+})
+
+test('残債バッジを足しても上部バーが崩れない', async ({ page }) => {
+  // 実際に借りるにはレベル2が要るため、CSS の耐性だけをここで見る
+  // （バッジが正しい条件で描画されることは App.test.tsx が担保している）
+  await page.locator('.turn-foot').evaluate((foot) => {
+    const badge = document.createElement('span')
+    badge.className = 'debt-badge'
+    badge.textContent = '残債 ¥12,345,678'
+    foot.querySelector('.header-actions')?.prepend(badge)
+  })
+
+  const bar = await page.locator('.turn-bar').boundingBox()
+  const badge = await page.locator('.debt-badge').boundingBox()
+
+  // バーの内側に収まり、ページ全体を横に押し広げない
+  expect(badge!.x + badge!.width).toBeLessThanOrEqual(bar!.x + bar!.width + 1)
+  expect(await horizontalOverflow(page)).toBe(0)
+  // 折り返して背が伸びていない（1行に収まる）
+  expect(badge!.height).toBeLessThan(34)
+})
+
+test('入金待ちバッジを足しても上部バーが崩れない', async ({ page }) => {
+  // 実際に出すにはイベント抽選が要るため、CSS の耐性だけをここで見る
+  await page.locator('.turn-foot .header-actions').evaluate((actions) => {
+    const badge = document.createElement('span')
+    badge.className = 'receivable-badge'
+    badge.textContent = '入金待ち ¥1,800,000 第24週'
+    actions.prepend(badge)
+    const debt = document.createElement('span')
+    debt.className = 'debt-badge'
+    debt.textContent = '残債 ¥12,345,678'
+    actions.prepend(debt)
+  })
+
+  const bar = await page.locator('.turn-bar').boundingBox()
+  const badge = await page.locator('.receivable-badge').boundingBox()
+
+  // 2つ同時に出ても収まる
+  expect(badge!.x + badge!.width).toBeLessThanOrEqual(bar!.x + bar!.width + 1)
+  expect(await horizontalOverflow(page)).toBe(0)
+  expect(badge!.height).toBeLessThan(34)
+})
+
+test('採用候補も独立した横スクロール帯になっている', async ({ page }) => {
+  const candidates = page.getByRole('group', { name: '採用候補（横スクロール）' })
+  const employees = page.getByRole('group', { name: '社員（横スクロール）' })
+  const section = page.locator('.candidates-column')
+
+  await expect(section.getByRole('heading', { level: 2 })).toHaveText('採用候補')
+  await expect(section).toContainText('3人 ・ 席 10/15')
+  await expect(section.getByRole('button', { name: '右へスクロール' })).toBeVisible()
+
+  // 動かしても社員帯とページは動かない
+  await candidates.evaluate((el) => { el.scrollLeft = 150 })
+  expect(await candidates.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+  expect(await employees.evaluate((el) => el.scrollLeft)).toBe(0)
+  expect(await horizontalOverflow(page)).toBe(0)
+})

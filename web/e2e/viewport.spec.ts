@@ -31,23 +31,27 @@ test('案件が動き出しても1画面に収まる', async ({ page }) => {
   expect(await verticalOverflow(page)).toBe(0)
 })
 
-test('広い画面では案件候補と進行中案件が横に並ぶ', async ({ page }) => {
+test('広い画面では4つの帯が2×2に並ぶ', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await startGame(page)
 
-  const offers = page.locator('section.column').nth(0)
-  const projects = page.locator('section.column').nth(1)
-  const employees = page.locator('.employees-column')
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!
+  const offers = await box('section.column >> nth=0')
+  const projects = await box('section.column >> nth=1')
+  const employees = await box('.employees-column')
+  const candidates = await box('.candidates-column')
+  const log = await box('.log-panel')
 
-  const [a, b, c] = await Promise.all([
-    offers.boundingBox(), projects.boundingBox(), employees.boundingBox(),
-  ])
-  // 同じ行に並ぶ（上端が揃い、進行中案件が右にある）
-  expect(a!.y).toBeCloseTo(b!.y, 0)
-  expect(b!.x).toBeGreaterThan(a!.x + a!.width - 1)
-  // 社員は全幅のまま下の行へ
-  expect(c!.y).toBeGreaterThan(a!.y)
-  expect(c!.width).toBeGreaterThan(a!.width * 1.8)
+  // 上段：案件候補 | 進行中案件
+  expect(offers.y).toBeCloseTo(projects.y, 0)
+  expect(projects.x).toBeGreaterThan(offers.x + offers.width - 1)
+  // 下段：社員 | 採用候補
+  expect(employees.y).toBeCloseTo(candidates.y, 0)
+  expect(candidates.x).toBeGreaterThan(employees.x + employees.width - 1)
+  expect(employees.y).toBeGreaterThan(offers.y)
+  // ログだけ全幅
+  expect(log.width).toBeGreaterThan(employees.width * 1.8)
+  expect(log.y).toBeGreaterThan(employees.y)
 })
 
 test('狭い画面では縦積みに戻る', async ({ page }) => {

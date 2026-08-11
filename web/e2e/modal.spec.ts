@@ -10,8 +10,8 @@ test.beforeEach(async ({ page }) => {
   await startGame(page)
 })
 
-test('採用モーダルは開くと中へフォーカスが入り、Tab が外へ抜けない', async ({ page }) => {
-  await page.getByRole('button', { name: /採用候補/ }).click()
+test('モーダルは開くと中へフォーカスが入り、Tab が外へ抜けない', async ({ page }) => {
+  await page.getByRole('button', { name: '融資' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
 
@@ -28,7 +28,7 @@ test('採用モーダルは開くと中へフォーカスが入り、Tab が外�
 })
 
 test('Escape で閉じ、開く前のボタンへフォーカスが戻る', async ({ page }) => {
-  const opener = page.getByRole('button', { name: /採用候補/ })
+  const opener = page.getByRole('button', { name: '融資' })
   await opener.focus()
   await opener.click()
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -44,7 +44,7 @@ test('モーダルを開いている間は背後がスクロールしない', as
   const overflow = () => page.evaluate(() => getComputedStyle(document.body).overflow)
 
   const before = await overflow()
-  await page.getByRole('button', { name: /採用候補/ }).click()
+  await page.getByRole('button', { name: '融資' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   expect(await overflow()).toBe('hidden')
 
@@ -52,4 +52,28 @@ test('モーダルを開いている間は背後がスクロールしない', as
   await expect(page.getByRole('dialog')).toHaveCount(0)
   // 閉じたら元に戻る（固定しっぱなしにしない）
   expect(await overflow()).toBe(before)
+})
+
+test('融資モーダルはレベル不足の理由を出し、操作を塞ぐ', async ({ page }) => {
+  await page.getByRole('button', { name: '融資' }).click()
+  const dialog = page.getByRole('dialog')
+
+  // 創業直後は Lv.1 なので借りられない
+  await expect(dialog).toContainText('会社レベル 2 以上でないと融資を受けられません')
+  await expect(dialog.getByRole('button', { name: '借りる' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: '返済する' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: '上限まで' })).toBeDisabled()
+
+  // 残債が無いので上部バーにバッジは出ない
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.debt-badge')).toHaveCount(0)
+})
+
+test('融資モーダルは盤面の高さを変えない', async ({ page }) => {
+  const before = await page.evaluate(() => document.documentElement.scrollHeight)
+  await page.getByRole('button', { name: '融資' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(before)
 })

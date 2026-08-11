@@ -211,8 +211,8 @@
     "text": "顧客から、支払いを1か月待ってほしいと連絡がありました。",
     "conditions": { "minWeek": 18 },
     "choices": [
-      { "label": "了承する", "detail": "資金繰りは苦しくなるが、関係は保てる",
-        "effects": [{ "type": "cash", "value": -1800000 }, { "type": "reputation", "value": 3 }] },
+      { "label": "了承する（1か月後に入金）", "detail": "1か月を凌げれば無傷。凌げなければ資金が尽きる",
+        "effects": [{ "type": "deferredCash", "value": 1800000 }, { "type": "reputation", "value": 3 }] },
       { "label": "期日どおりの支払いを求める", "detail": "資金は守るが、関係は冷える",
         "effects": [{ "type": "reputation", "value": -3 }] }
     ]

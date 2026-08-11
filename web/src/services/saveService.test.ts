@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { acceptProject, advanceWeek, assignEmployee, createInitialState } from '../game'
+import { acceptProject, advanceWeek, assignEmployee, borrowMoney, createInitialState, dismissEmployee, startTraining } from '../game'
 import {
   AUTOSAVE_SLOT, MANUAL_SLOTS, SAVE_SCHEMA_VERSION,
   deleteSave, listSlots, loadGame, saveGame, slotStatus,
@@ -249,5 +249,130 @@ describe('セーブ／ロード', () => {
     deleteSave(AUTOSAVE_SLOT)
 
     expect(slotStatus(AUTOSAVE_SLOT).kind).toBe('empty')
+  })
+})
+
+describe('銀行融資の永続化', () => {
+  it('借入状態をそのまま復元できる', () => {
+    const state = { ...playedState(), companyLevel: 2 }
+    const borrowed = borrowMoney(state, 2_000_000)
+
+    const saved = saveGame(1, borrowed)
+    if (!saved.ok) throw new Error(`save: ${saved.reason}`)
+    const loaded = loadGame(1)
+
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.loan).toEqual({ principal: 2_000_000, totalBorrowed: 2_000_000, totalInterest: 0 })
+  })
+
+  it('旧スキーマ(v7)のセーブは無借金として移行できる', () => {
+    const state = playedState()
+    const legacy = { ...state } as Partial<typeof state> & { loan?: unknown }
+    delete legacy.loan
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: 7, createdAt: '', savedAt: '', week: state.week, state: legacy,
+    }))
+
+    const loaded = loadGame(1)
+
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    expect(loaded.state.loan).toEqual({ principal: 0, totalBorrowed: 0, totalInterest: 0 })
+  })
+
+  it('壊れた借入情報を拒否する', () => {
+    const state = playedState()
+    for (const [loan, reason] of [
+      [{ principal: -1, totalBorrowed: 0, totalInterest: 0 }, 'principal'],
+      [{ principal: 100, totalBorrowed: 10, totalInterest: 0 }, '累計借入額'],
+      [{ principal: 0, totalBorrowed: 0 }, 'totalInterest'],
+    ] as const) {
+      localStorage.setItem(storageKey(1), JSON.stringify({
+        schemaVersion: SAVE_SCHEMA_VERSION, createdAt: '', savedAt: '', week: state.week, state: { ...state, loan },
+      }))
+
+      const loaded = loadGame(1)
+
+      expect(loaded.ok).toBe(false)
+      if (loaded.ok) return
+      expect(loaded.reason).toContain(reason)
+    }
+  })
+})
+
+describe('週の途中の保存', () => {
+  /**
+   * cashHistory は週末の現金の記録なので、週の途中で現金が動けば cash とずれる。
+   * それを不正と判定していたため、受注・研修・解雇の直後は保存できなかった。
+   */
+  it('現金が動く操作の直後でも保存できる', () => {
+    const base = playedState()
+    const cases = {
+      受注: acceptProject(base, base.offers[0].id),
+      研修: startTraining(base, 'emp-002', 'web'),
+      解雇: dismissEmployee(base, 'emp-003'),
+      借入: borrowMoney({ ...base, companyLevel: 2 }, 1_000_000),
+    }
+
+    for (const [label, state] of Object.entries(cases)) {
+      const saved = saveGame(1, state)
+      expect(saved.ok, `${label}: ${saved.ok ? '' : saved.reason}`).toBe(true)
+
+      const loaded = loadGame(1)
+      expect(loaded.ok).toBe(true)
+      if (!loaded.ok) return
+      expect(loaded.state.cash).toBe(state.cash)
+    }
+  })
+})
+
+describe('入金予定の永続化', () => {
+  const withReceivable = () => ({
+    ...playedState(),
+    receivables: [{ dueWeek: 12, amount: 1_800_000, label: '入金の遅延' }],
+  })
+
+  it('入金予定をそのまま復元できる', () => {
+    const state = withReceivable()
+    const saved = saveGame(1, state)
+    expect(saved.ok, saved.ok ? '' : saved.reason).toBe(true)
+
+    const loaded = loadGame(1)
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.receivables).toEqual(state.receivables)
+  })
+
+  it('旧スキーマ(v8)のセーブは予定なしとして移行できる', () => {
+    const state = playedState()
+    const legacy = { ...state } as Partial<typeof state> & { receivables?: unknown }
+    delete legacy.receivables
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: 8, createdAt: '', savedAt: '', week: state.week, state: legacy,
+    }))
+
+    const loaded = loadGame(1)
+
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.receivables).toEqual([])
+  })
+
+  it('壊れた入金予定を拒否する', () => {
+    const state = playedState()
+    for (const [receivables, reason] of [
+      [[{ dueWeek: 0, amount: 100, label: 'x' }], '期日'],
+      [[{ dueWeek: 5, amount: 0, label: 'x' }], '金額'],
+      [[{ dueWeek: 5, amount: 100, label: '' }], '名称'],
+      ['配列ではない', '配列'],
+    ] as const) {
+      localStorage.setItem(storageKey(1), JSON.stringify({
+        schemaVersion: SAVE_SCHEMA_VERSION, createdAt: '', savedAt: '', week: state.week, state: { ...state, receivables },
+      }))
+
+      const loaded = loadGame(1)
+
+      expect(loaded.ok).toBe(false)
+      if (loaded.ok) return
+      expect(loaded.reason).toContain(reason)
+    }
   })
 })

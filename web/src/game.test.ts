@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  candidateCount,
+  DEFERRED_CASH_WEEKS,
+  LOAN,
+  loanLimit,
+  borrowableAmount,
+  borrowMoney,
+  repayLoan,
+  monthlyLoanPayment,
+  monthlyFixedCost,
+  WEEKLY_FATIGUE_RECOVERY,
   acceptProject,
   advanceWeek,
   assignEmployee,
@@ -698,9 +708,10 @@ describe('会社経営のコアループ', () => {
   })
 
   it('研修は職種ごとに受講できるものが分かれる', () => {
-    expect(availableTrainingPrograms('engineer')).toEqual(['web', 'mobile', 'infrastructure', 'security', 'data', 'leadership'])
-    expect(availableTrainingPrograms('sales')).toEqual(['negotiation', 'leadership'])
-    expect(availableTrainingPrograms('pm')).toEqual(['management', 'leadership'])
+    // 休暇は職種を問わないため、どの職種にも並ぶ
+    expect(availableTrainingPrograms('engineer')).toEqual(['web', 'mobile', 'infrastructure', 'security', 'data', 'leadership', 'vacation'])
+    expect(availableTrainingPrograms('sales')).toEqual(['negotiation', 'leadership', 'vacation'])
+    expect(availableTrainingPrograms('pm')).toEqual(['management', 'leadership', 'vacation'])
   })
 
   it('職種に合わない研修は開始できない', () => {
@@ -1354,6 +1365,57 @@ describe('エンディングとリザルト', () => {
 })
 
 describe('バランス回帰', () => {
+  /**
+   * 疲労が閾値を超えた社員を休暇へ回しながら3年回す。
+   * 休暇が「残業の罰を金で消す」抜け道になっていないかを測るための駆動。
+   */
+  const playWithVacations = (policy: DevelopmentPolicy, overtime: OvertimePolicy, vacationAt: number): GameState => {
+    let state = createInitialState()
+    let guard = 0
+    while (!state.gameOverReason && guard++ < 200) {
+      for (const person of state.employees.filter((employee) =>
+        employee.fatigue >= vacationAt && !employee.training && employee.role !== 'sales')) {
+        state = startTraining(unassignEmployee(state, person.id), person.id, 'vacation')
+      }
+      if (state.projects.filter(isProjectActive).length === 0) {
+        state = searchProjects(state)
+        const best = [...state.offers].sort((a, b) => b.reward / b.requiredWork - a.reward / a.requiredWork)[0]
+        if (best) state = acceptProject(state, best.id)
+      }
+      const current = state.projects.find(isProjectActive)
+      if (current) {
+        state = setProjectPolicy(state, current.id, policy)
+        state = setProjectOvertime(state, current.id, overtime)
+        for (const person of state.employees.filter((employee) =>
+          !employee.assignedProjectId && employee.role !== 'sales' && !employee.training)) {
+          state = assignEmployee(state, current.id, person.id)
+        }
+      }
+      state = step(state)
+    }
+    return state
+  }
+
+  it('休暇を買ってもデスマーチは救えない（抜け道にならない）', () => {
+    // 疲労を金で戻せても、休暇代と稼働の穴で資金が先に尽きる。
+    // 実測：閾値50/60/70/80 のいずれでも週33〜61で倒産する
+    for (const threshold of [50, 60, 70, 80]) {
+      const bought = playWithVacations('balanced', 'death_march', threshold)
+
+      expect(bought.gameOverReason).toBe('月末の支払いができず倒産しました。')
+      expect(bought.totalRevenue - bought.totalExpense).toBeLessThan(0)
+    }
+  })
+
+  it('残業なしで回していれば休暇は一度も要らない', () => {
+    const withOption = playWithVacations('balanced', 'none', 80)
+    const without = playThreeYears('balanced', 'none')
+
+    // 疲労が閾値へ届かないので、休暇を選べても結果が変わらない
+    expect(withOption.totalRevenue - withOption.totalExpense)
+      .toBe(without.totalRevenue - without.totalExpense)
+  })
+
   it('標準・残業なしで堅実に回せば、3年を完走して黒字になる', () => {
     const result = playThreeYears('balanced', 'none')
 
@@ -1437,5 +1499,347 @@ describe('バランス回帰', () => {
       const result = playThreeYears(policy, 'none')
       expect(result.results.delivered).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('休暇', () => {
+  /** 疲労させた社員を1人だけ作る */
+  const tiredState = (fatigue: number) => {
+    const base = createInitialState(1)
+    return {
+      ...base,
+      employees: base.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, fatigue }
+        : employee),
+    }
+  }
+  const emp = (state: GameState) => state.employees.find((employee) => employee.id === 'emp-001')!
+
+  it('1週で待機の4週分を超えて回復する', () => {
+    const state = startTraining(tiredState(90), 'emp-001', 'vacation')
+    expect(emp(state).training).toEqual({ program: 'vacation', remainingWeeks: 1 })
+
+    const after = advanceWeek(state)
+
+    // 週次回復8 + 休暇25 = 33。待機で放置した場合の8とは別物であること
+    expect(emp(after).fatigue).toBe(90 - WEEKLY_FATIGUE_RECOVERY - TRAINING_PROGRAMS.vacation.fatigueRelief)
+    expect(emp(after).training).toBeNull()
+    expect(emp(advanceWeek(tiredState(90))).fatigue).toBe(90 - WEEKLY_FATIGUE_RECOVERY)
+  })
+
+  it('費用を取り、資金が足りなければ実行しない', () => {
+    const rich = tiredState(50)
+    expect(startTraining(rich, 'emp-001', 'vacation').cash).toBe(rich.cash - TRAINING_PROGRAMS.vacation.cost)
+
+    const poor = { ...rich, cash: 1000 }
+    expect(startTraining(poor, 'emp-001', 'vacation')).toBe(poor)
+  })
+
+  it('疲労0の社員には付与できない', () => {
+    const fresh = tiredState(0)
+    expect(trainingImprovesEmployee(emp(fresh), 'vacation')).toBe(false)
+    expect(startTraining(fresh, 'emp-001', 'vacation')).toBe(fresh)
+  })
+
+  it('疲労を0より下へは進めない', () => {
+    const after = advanceWeek(startTraining(tiredState(5), 'emp-001', 'vacation'))
+    expect(emp(after).fatigue).toBe(0)
+  })
+
+  it('職種を問わず付与できる', () => {
+    for (const role of ['engineer', 'sales', 'pm'] as const) {
+      expect(availableTrainingPrograms(role)).toContain('vacation')
+    }
+  })
+
+  it('案件に参画中の社員には付与できない', () => {
+    const base = tiredState(80)
+    const started = acceptProject(base, base.offers[0].id)
+    const assigned = assignEmployee(started, started.projects[0].id, 'emp-001')
+
+    expect(startTraining(assigned, 'emp-001', 'vacation')).toBe(assigned)
+  })
+})
+
+describe('休暇と満足度', () => {
+  const tired = (fatigue: number, satisfaction: number) => {
+    const base = createInitialState(1)
+    return {
+      ...base,
+      employees: base.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, fatigue, satisfaction }
+        : employee),
+    }
+  }
+  const emp = (state: GameState) => state.employees.find((employee) => employee.id === 'emp-001')!
+
+  it('休暇は体力を戻すが、士気は研修ほど戻さない', () => {
+    const start = tired(90, 30)
+    const rested = advanceWeek(startTraining(start, 'emp-001', 'vacation'))
+    // リーダー研修は3週なので、同じ週数だけ進めて比較する
+    let trained = startTraining(start, 'emp-001', 'leadership')
+    for (let i = 0; i < 3; i += 1) trained = advanceWeek(trained)
+
+    // 疲労は休暇のほうが速く戻る（1週で33、研修は3週かけて24）
+    expect(emp(rested).fatigue).toBeLessThan(emp(trained).fatigue)
+    // 満足度は研修のほうが上。休暇に一度きりの加点は無い
+    expect(emp(rested).satisfaction).toBeLessThan(emp(trained).satisfaction)
+  })
+
+  it('毎週の休暇で満足度を積み増せない', () => {
+    // 研修と同じ一度きり加点を付けると、1週で終わる休暇では毎週入り、
+    // 「酷使して毎週休ませる」が成立してしまう。加点が無いことを固定する
+    let state = tired(100, 40)
+    for (let i = 0; i < 6; i += 1) {
+      state = advanceWeek(startTraining(state, 'emp-001', 'vacation'))
+    }
+
+    expect(emp(state).satisfaction).toBeLessThanOrEqual(SATISFACTION_EFFECTS.vacationTarget + 1)
+  })
+})
+
+describe('銀行融資', () => {
+  /** レベル2の会社を作る。融資はレベル2以上でしか受けられない */
+  const leveledUp = (): GameState => ({ ...createInitialState(1), companyLevel: 2 })
+  const emp = (state: GameState) => state.employees.find((employee) => employee.id === 'emp-001')!
+
+  it('レベル1の会社には貸さない', () => {
+    const initial = createInitialState(1)
+
+    expect(loanLimit(initial)).toBe(0)
+    expect(borrowableAmount(initial)).toBe(0)
+    expect(borrowMoney(initial, 1_000_000)).toBe(initial)
+  })
+
+  it('上限は月次固定費の1.5倍', () => {
+    const state = leveledUp()
+
+    expect(loanLimit(state)).toBe(Math.round(monthlyFixedCost(state) * LOAN.limitMultiplier))
+  })
+
+  it('上限を超える借入はできず、上限までなら借りられる', () => {
+    const state = leveledUp()
+    const limit = loanLimit(state)
+
+    expect(borrowMoney(state, limit + 1)).toBe(state)
+    const borrowed = borrowMoney(state, limit)
+    expect(borrowed.cash).toBe(state.cash + limit)
+    expect(borrowed.loan).toEqual({ principal: limit, totalBorrowed: limit, totalInterest: 0 })
+    // 使い切ったら追加では借りられない
+    expect(borrowableAmount(borrowed)).toBe(0)
+    expect(borrowMoney(borrowed, 1)).toBe(borrowed)
+  })
+
+  it('好きな額をいつでも繰上返済できる', () => {
+    const borrowed = borrowMoney(leveledUp(), 3_000_000)
+
+    const partly = repayLoan(borrowed, 1_000_000)
+    expect(partly.loan.principal).toBe(2_000_000)
+    expect(partly.cash).toBe(borrowed.cash - 1_000_000)
+    // 借入枠は返した分だけ戻る
+    expect(borrowableAmount(partly)).toBe(borrowableAmount(borrowed) + 1_000_000)
+
+    // 残債を超えて払っても、超過分は取られない
+    const fully = repayLoan(partly, 99_000_000)
+    expect(fully.loan.principal).toBe(0)
+    expect(fully.cash).toBe(partly.cash - 2_000_000)
+  })
+
+  it('手元資金を超える返済はできない', () => {
+    const borrowed = { ...borrowMoney(leveledUp(), 3_000_000), cash: 500_000 }
+
+    const paid = repayLoan(borrowed, 3_000_000)
+
+    expect(paid.cash).toBe(0)
+    expect(paid.loan.principal).toBe(2_500_000)
+  })
+
+  it('月末に利息と元本を引かれ、残債が減る', () => {
+    let state = borrowMoney(leveledUp(), 6_000_000)
+    const expected = monthlyLoanPayment(state.loan)
+    expect(expected.interest).toBe(180_000) // 600万 × 3%
+
+    // 月末は4週ごと
+    for (let i = 0; i < 4; i += 1) state = advanceWeek(state)
+
+    expect(state.loan.principal).toBe(6_000_000 - expected.principal)
+    expect(state.loan.totalInterest).toBe(expected.interest)
+    expect(state.loan.totalBorrowed).toBe(6_000_000)
+  })
+
+  it('残債があるうちは引っ越しも昇格もできない', () => {
+    const borrowed = borrowMoney(leveledUp(), 1_000_000)
+
+    expect(officeMoveStatus(borrowed).blockers.some((blocker) => blocker.includes('残債'))).toBe(true)
+    expect(moveOffice(borrowed)).toBe(borrowed)
+
+    // 昇格条件を満たした社員でも、返済中は昇格できない
+    const ready = {
+      ...borrowed,
+      employees: borrowed.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, level: CAREER.requiredLevel, skills: { ...employee.skills, data: CAREER.requiredSkill } }
+        : employee),
+    }
+    expect(availableSpecialties(emp(ready))).toContain('data')
+    expect(promoteEmployee(ready, 'emp-001', 'data')).toBe(ready)
+    // 完済すれば昇格できる
+    expect(promoteEmployee(repayLoan(ready, 1_000_000), 'emp-001', 'data')).not.toBe(ready)
+  })
+
+  it('返せなければ従来どおり月末に倒産する', () => {
+    // 借入上限まで借りたうえで、返済も固定費も払えない状態にする
+    const broke = { ...borrowMoney(leveledUp(), 5_000_000), cash: 100_000 }
+
+    let state = broke
+    for (let i = 0; i < 4; i += 1) state = advanceWeek(state)
+
+    expect(state.gameOverReason).toBe('月末の支払いができず倒産しました。')
+  })
+
+  it('決着後は借入も返済もできない', () => {
+    const over = { ...borrowMoney(leveledUp(), 1_000_000), gameOverReason: '倒産' }
+
+    expect(borrowMoney(over, 100_000)).toBe(over)
+    expect(repayLoan(over, 100_000)).toBe(over)
+  })
+
+  it('0以下や不正な額は無視する', () => {
+    const state = leveledUp()
+
+    for (const amount of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(borrowMoney(state, amount)).toBe(state)
+      expect(repayLoan(borrowMoney(state, 1_000_000), amount).loan.principal).toBe(1_000_000)
+    }
+  })
+})
+
+describe('融資のバランス', () => {
+  /** レベル2・資金ショート寸前の会社。月末の固定費を払えない */
+  const nearDefault = (): GameState => {
+    const base = { ...createInitialState(1), companyLevel: 2 }
+    return { ...base, cash: 1_000_000 }
+  }
+  const runMonth = (state: GameState): GameState => {
+    let current = state
+    for (let i = 0; i < 4; i += 1) current = advanceWeek(current)
+    return current
+  }
+
+  it('借りれば資金ショートを1か月は越えられる', () => {
+    const broke = nearDefault()
+
+    expect(runMonth(broke).gameOverReason).toBe('月末の支払いができず倒産しました。')
+    expect(runMonth(borrowMoney(broke, borrowableAmount(broke))).gameOverReason).toBeNull()
+  })
+
+  it('埋められるのは1か月分の穴だけで、稼げなければ翌月に倒産する', () => {
+    // 借りたうえで案件を取らず、収入ゼロのまま2か月進める
+    const rescued = runMonth(borrowMoney(nearDefault(), borrowableAmount(nearDefault())))
+
+    expect(runMonth(rescued).gameOverReason).toBe('月末の支払いができず倒産しました。')
+  })
+
+  it('利息の分だけ支出が増える', () => {
+    const borrowed = borrowMoney({ ...createInitialState(1), companyLevel: 2 }, 6_000_000)
+    const after = runMonth(borrowed)
+
+    // 借入は収益ではないので売上には入らない。利息だけが支出に乗る
+    expect(after.totalRevenue).toBe(borrowed.totalRevenue)
+    expect(after.loan.totalInterest).toBeGreaterThan(0)
+    expect(after.totalExpense - borrowed.totalExpense)
+      .toBe(monthlyFixedCost(after) + monthlyLoanPayment(borrowed.loan).total)
+  })
+})
+
+describe('入金の先送り（売掛金）', () => {
+  /** 入金遅延イベントを発生させた状態を作る */
+  const withDelayEvent = (): GameState => ({
+    ...createInitialState(1),
+    week: 20,
+    pendingEvent: { eventId: 'payment_delay', targetProjectId: null, targetEmployeeId: null, text: '' },
+  })
+
+  it('了承すると現金は減るが、4週後に同額が戻る', () => {
+    const before = withDelayEvent()
+    const accepted = resolveEvent(before, 0)
+
+    expect(accepted.cash).toBe(before.cash - 1_800_000)
+    expect(accepted.receivables).toEqual([
+      { dueWeek: before.week + DEFERRED_CASH_WEEKS, amount: 1_800_000, label: '入金の遅延' },
+    ])
+
+    // 期日まで進めると入金される
+    let state = accepted
+    for (let i = 0; i < DEFERRED_CASH_WEEKS; i += 1) state = step(state)
+
+    expect(state.receivables).toEqual([])
+    // 週送りの収支があるため、差額そのものではなく「受け取った事実」を見る
+    expect(state.logs.some((log) => log.includes('遅れていた入金'))).toBe(true)
+  })
+
+  it('先送りは損失ではないので、支出には計上しない', () => {
+    const before = withDelayEvent()
+    const accepted = resolveEvent(before, 0)
+
+    expect(accepted.totalExpense).toBe(before.totalExpense)
+  })
+
+  it('断れば現金は動かず、評判だけ下がる', () => {
+    const before = withDelayEvent()
+    const refused = resolveEvent(before, 1)
+
+    expect(refused.cash).toBe(before.cash)
+    expect(refused.receivables).toEqual([])
+    expect(refused.reputation).toBe(before.reputation - 3)
+  })
+
+  it('入金前に資金が尽きれば倒産する（凌げなければ意味がない）', () => {
+    // 月末の固定費を払えない状態で先送りを了承する
+    const broke = { ...withDelayEvent(), cash: 4_000_000 }
+    let state = resolveEvent(broke, 0)
+    for (let i = 0; i < DEFERRED_CASH_WEEKS; i += 1) state = step(state)
+
+    expect(state.gameOverReason).toBe('月末の支払いができず倒産しました。')
+  })
+
+  it('入金は月末の支払いより先に入る', () => {
+    // 期日と月末が重なる週でも、入金を原資に支払える
+    const base = { ...createInitialState(1), week: 20, cash: 3_000_000 }
+    const withDue = { ...base, receivables: [{ dueWeek: 21, amount: 8_000_000, label: 'テスト' }] }
+
+    expect(advanceWeek(base).cash).toBeLessThan(advanceWeek(withDue).cash)
+    expect(advanceWeek(withDue).receivables).toEqual([])
+  })
+})
+
+describe('採用候補の人数', () => {
+  it('会社レベルに応じて増える', () => {
+    // 必要人数（12→21→35→56人）に対して、月3人固定では追いつかない
+    expect([1, 2, 3, 4, 5].map(candidateCount)).toEqual([3, 5, 7, 9, 11])
+  })
+
+  it('創業時は3人のまま', () => {
+    expect(createInitialState(1).candidates).toHaveLength(3)
+  })
+
+  it('月末の入れ替えで、そのときのレベルの人数になる', () => {
+    // 第4週の週送りで採用市場が更新される
+    let state: GameState = { ...createInitialState(1), companyLevel: 3, week: 4 }
+    state = advanceWeek(state)
+
+    expect(state.candidates).toHaveLength(candidateCount(3))
+    // IDは重複しない
+    expect(new Set(state.candidates.map((candidate) => candidate.id)).size).toBe(state.candidates.length)
+  })
+
+  it('増えた候補も採用でき、席数の上限は効く', () => {
+    const base: GameState = { ...createInitialState(1), companyLevel: 3, week: 4 }
+    const refreshed = advanceWeek(base)
+    const before = refreshed.employees.length
+
+    const hired = hireCandidate(refreshed, refreshed.candidates[refreshed.candidates.length - 1].id)
+
+    expect(hired.employees).toHaveLength(before + 1)
+    expect(hired.employees.length).toBeLessThanOrEqual(officeCapacity(hired.companyLevel))
   })
 })

@@ -11,6 +11,11 @@ import catalogue from './events.json'
 export const EVENT_EFFECT_TYPES = [
   // 会社
   'cash', 'reputation', 'companyDebt',
+  /*
+   * 入金の先送り。`value` 円が今は出ていき、`DEFERRED_CASH_WEEKS` 週後に戻る。
+   * 「1か月待ってほしい」を、単なる損失ではなく資金繰りの問題として表現するために要る。
+   */
+  'deferredCash',
   // 対象案件
   'projectProgress', 'projectQuality', 'projectDebt', 'clientSatisfaction', 'projectDeadline',
   // 対象案件のチーム

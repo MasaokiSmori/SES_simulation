@@ -65,6 +65,22 @@ button.secondary { background: transparent; }
 .slot-actions button { min-height: 32px; padding: 4px 10px; font-size: 12.5px; }
 .modal-note { margin-top: 13px; color: #9ab5cc; font-size: 12px; line-height: 1.6; }
 
+/* 銀行融資 */
+.receivable-badge { display: inline-flex; gap: 6px; align-items: center; min-height: 26px; border-radius: 999px; padding: 0 10px; border: 1px solid #3f7f6a; color: #b8ecd6; background: #123328; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.receivable-badge .muted { font-size: 11px; font-weight: 400; }
+.debt-badge { display: inline-flex; align-items: center; min-height: 26px; border-radius: 999px; padding: 0 10px; border: 1px solid #a8632f; color: #ffd0a6; background: #43260f; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.loan-figures { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #3b5875; border-radius: 9px; background: #1d3249; }
+.loan-figures > div { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; }
+.loan-figures dt { color: #9ab5cc; font-size: 12.5px; }
+.loan-figures dd { margin: 0; color: #f2f7ff; font-size: 14px; font-weight: 700; }
+.loan-figures .muted { margin-left: 6px; font-size: 11.5px; font-weight: 400; }
+.loan-input { display: flex; gap: 10px; align-items: center; }
+.loan-input span { color: #9ab5cc; font-size: 12.5px; }
+.loan-input input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid #3b5875; border-radius: 8px; color: #edf5ff; background: #14243a; font-size: 14px; }
+.loan-input input:focus-visible { outline: 3px solid #ffd159; outline-offset: 2px; }
+.loan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.loan-actions button { min-height: 34px; font-size: 13px; }
+
 .office-blockers { color: #ffc98d; }
 
 /* 各セクションを横一列にして、件数が増えても縦に伸びないようにする */
@@ -80,8 +96,9 @@ button.secondary { background: transparent; }
  * 社員とログは全幅のまま（社員はカードが幅を要求し、ログは1行に畳まれている）。
  */
 @media (min-width: 1200px) {
+  /* 上段：案件候補 | 進行中案件、下段：社員 | 採用候補。ログだけ全幅 */
   .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-  .employees-column, .log-panel { grid-column: 1 / -1; }
+  .log-panel { grid-column: 1 / -1; }
 }
 .column, .log-panel { min-width: 0; padding: 10px 12px; border: 1px solid #304966; border-radius: 12px; background: #192c42; }
 .section-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 8px; }
@@ -149,6 +166,18 @@ button.secondary { background: transparent; }
 .progress-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #f0bd42, #f4dc75); }
 .empty, .muted { color: #9caec0; font-size: 14px; }
 .employee-card { flex-direction: row; gap: 10px; align-items: flex-start; }
+/*
+ * 配置できるのに空いている社員を、帯を流し読みしても拾えるようにする。
+ * box-sizing: border-box なので、左の帯を足してもカード幅（292px）は変わらない。
+ */
+.employee-card.idle { border-color: #3f8f6d; border-left: 3px solid #56c193; background: #1b3644; }
+/* 閾値を超えた指標。数値の意味を色でも補う */
+.metric-warn { color: #ffc98d; font-weight: 700; }
+.idle-badge { display: inline-flex; align-items: center; min-height: 19px; border-radius: 999px; padding: 0 7px; color: #06251a; background: #56c193; font-size: 11px; font-weight: 800; }
+/* 営業の稼働状態。営業活動が途切れると満足度が下がり続けるため、切れたことを警告色で出す */
+.active-badge, .stale-badge { display: inline-flex; align-items: center; min-height: 19px; border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 800; }
+.active-badge { color: #0b2338; background: #7fb8e6; }
+.stale-badge { color: #2c1508; background: #e8a33f; }
 .employee-body { min-width: 0; flex: 1; }
 .experience-track { height: 5px; overflow: hidden; margin-top: 8px; border-radius: 999px; background: #0f1c2a; }
 .experience-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4d8fc4, #7fc0e8); }
@@ -268,9 +297,7 @@ button.secondary { background: transparent; }
 .tutorial-steps strong { color: #ffd159; font-size: 13.5px; }
 .tutorial-steps span { color: #cfe6ff; font-size: 12.5px; line-height: 1.7; }
 
-.hiring-modal { width: min(720px, 100%); }
-.hiring-list { padding-bottom: 4px; }
-.hiring-list > * { flex: 0 0 220px; }
+.candidates-column .card-list > * { flex: 0 0 220px; }
 
 /* 方針は既定では畳んでおき、現在値だけを要約に出す */
 .policy-drawer .policy-row:first-of-type { margin-top: 7px; }

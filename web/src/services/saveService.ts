@@ -1,4 +1,4 @@
-import { CAREER, CASH_HISTORY_WEEKS, MAX_COMPANY_LEVEL, MAX_LEVEL, type GameState } from '../game'
+import { CAREER, CASH_HISTORY_WEEKS, MAX_COMPANY_LEVEL, MAX_LEVEL, NO_LOAN, TRAINING_PROGRAMS as TRAINING_PROGRAM_DEFINITIONS, type GameState } from '../game'
 import { createRng } from './rngService'
 import { findEvent } from '../data/events'
 
@@ -11,7 +11,7 @@ import { findEvent } from '../data/events'
  * - ロード時に JSON構文・スキーマ・値域・参照ID を検証し、破損セーブは削除せず理由を返す
  */
 
-export const SAVE_SCHEMA_VERSION = 7
+export const SAVE_SCHEMA_VERSION = 9
 /** スロット0はオートセーブ専用。1以降が手動スロット。 */
 export const AUTOSAVE_SLOT = 0
 export const MANUAL_SLOTS = [1, 2, 3] as const
@@ -65,6 +65,16 @@ const storage = (): Storage | null => {
  * 新しいバージョンを足すときは、ここに `1: (save) => ...` の形で追加する。
  */
 const migrations: Record<number, (save: SaveGame) => SaveGame> = {
+  // v8 → v9: 入金の先送り（売掛金）を追加した。旧セーブは予定なしとして読み込む
+  8: (save) => ({
+    ...save,
+    state: { ...save.state, receivables: save.state.receivables ?? [] },
+  }),
+  // v7 → v8: 銀行融資を追加した。旧セーブは無借金として読み込む
+  7: (save) => ({
+    ...save,
+    state: { ...save.state, loan: save.state.loan ?? NO_LOAN },
+  }),
   // v6 → v7: エンディング判定に使う統計を追加した。旧セーブは0から数え直す
   6: (save) => ({
     ...save,
@@ -159,7 +169,11 @@ const ROLES = ['engineer', 'sales', 'pm'] as const
 const PROJECT_STATUSES = ['offered', 'accepted', 'development', 'at_risk', 'completed', 'failed'] as const
 const DEVELOPMENT_POLICIES = ['speed', 'balanced', 'quality'] as const
 const OVERTIME_POLICIES = ['none', 'moderate', 'death_march'] as const
-const TRAINING_PROGRAMS = ['web', 'mobile', 'infrastructure', 'security', 'data', 'negotiation', 'management', 'leadership'] as const
+/*
+ * 一覧を書き写すと、プログラムを追加したときにここだけ古いままになり、
+ * 正しいセーブが「研修プログラムが不正です」で拒否される。定義から引く。
+ */
+const TRAINING_PROGRAMS = Object.keys(TRAINING_PROGRAM_DEFINITIONS)
 
 const isOneOf = <T extends readonly string[]>(value: unknown, values: T): value is T[number] =>
   typeof value === 'string' && (values as readonly string[]).includes(value)
@@ -206,6 +220,35 @@ const validateEmployee = (value: unknown, label: string): string | null => {
 const validateRng = (value: unknown): string | null => {
   if (!isRecord(value) || !isInteger(value.seed) || value.seed < 0 || !isInteger(value.cursor) || value.cursor < 0) {
     return '乱数状態が不正です'
+  }
+  return null
+}
+
+/**
+ * 借入。負の残債や、利息・累計が数値でないセーブを弾く。
+ * 残債は上限を超えて保存されうる（引っ越しで固定費が下がった場合など）ため、上限では検証しない。
+ */
+const validateLoan = (value: unknown): string | null => {
+  if (!isRecord(value)) return '借入情報が壊れています'
+  for (const key of ['principal', 'totalBorrowed', 'totalInterest'] as const) {
+    if (!isFiniteNumber(value[key]) || (value[key] as number) < 0) return `借入の ${key} が不正です`
+  }
+  const numeric = value as Record<string, number>
+  if (numeric.principal > numeric.totalBorrowed) return '借入残債が累計借入額を超えています'
+  return null
+}
+
+/**
+ * 入金予定。期日・金額が壊れたセーブを弾く。
+ * 期日が過去のものは週送りで即入金されるだけなので、下限は設けない。
+ */
+const validateReceivables = (value: unknown): string | null => {
+  if (!Array.isArray(value)) return '入金予定が配列ではありません'
+  for (const entry of value) {
+    if (!isRecord(entry)) return '入金予定が壊れています'
+    if (!isInteger(entry.dueWeek) || (entry.dueWeek as number) < 1) return '入金予定の期日が不正です'
+    if (!isFiniteNumber(entry.amount) || (entry.amount as number) <= 0) return '入金予定の金額が不正です'
+    if (!isNonEmptyString(entry.label)) return '入金予定の名称がありません'
   }
   return null
 }
@@ -271,6 +314,10 @@ const validateState = (value: unknown): string | null => {
   if (rng) return rng
   const results = validateResults(state.results)
   if (results) return results
+  const loan = validateLoan(state.loan)
+  if (loan) return loan
+  const receivables = validateReceivables(state.receivables)
+  if (receivables) return receivables
 
   // イベントは未知のIDを読み込むと選択肢が引けなくなるため、存在するものだけを許す
   if (!Array.isArray(state.eventHistory) || state.eventHistory.some((id) => typeof id !== 'string')) {
@@ -290,7 +337,12 @@ const validateState = (value: unknown): string | null => {
   }
 
   const cashHistory = state.cashHistory as unknown[]
-  if (cashHistory.length === 0 || cashHistory.some((cash) => !isFiniteNumber(cash)) || cashHistory.at(-1) !== state.cash) return '現金履歴が不正です'
+  /*
+   * cashHistory は「各週末の現金」であり、週の途中で受注・研修・解雇・借入をすれば
+   * 現在の cash とは当然ずれる。末尾との一致を要求していたため、
+   * それらの操作の直後に手動保存すると必ず失敗していた（オートセーブは週送り直後なので通っていた）。
+   */
+  if (cashHistory.length === 0 || cashHistory.some((cash) => !isFiniteNumber(cash))) return '現金履歴が不正です'
   if ((state.logs as unknown[]).some((log) => typeof log !== 'string')) return '経営ログが不正です'
 
   const projectIds = new Set<string>()

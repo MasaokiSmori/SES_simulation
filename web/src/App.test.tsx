@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { acceptProject, createInitialState, type GameState } from './game'
+import { acceptProject, advanceWeek, assignEmployee, borrowMoney, createInitialState, promoteEmployee, type GameState } from './game'
 
 /** 案件を1件受注した状態。進行中案件カードの描画を見るために使う */
 const startedProject = (): GameState => {
@@ -98,13 +98,14 @@ describe('画面の描画', () => {
     expect(markup).not.toContain('class="guide"')
   })
 
-  it('経営ログは折りたたまれ、採用候補はモーダルに入る', () => {
+  it('経営ログは折りたたまれ、採用候補は独立した帯になる', () => {
     // ログは summary だけが常時表示される
     expect(markup).toContain('log-latest')
-    // 採用候補の行は無く、社員セクションのボタンから開く
-    expect(markup).not.toContain('recruitment-column')
-    expect(markup).toContain('採用候補 3人')
+    // モーダルは廃止し、社員の隣の帯として常時見えるようにした
     expect(markup).not.toContain('hiring-modal')
+    expect(markup).toContain('candidates-column')
+    expect(markup).toContain('aria-label="採用候補（横スクロール）"')
+    expect(markup).toContain('3人 ・ 席 10/15')
   })
 
   it('社員カードに経験値・研修・満足度が出る', () => {
@@ -115,8 +116,8 @@ describe('画面の描画', () => {
   })
 
   it('研修ボタンは職種に合うものだけが出る', () => {
-    const engineerCard = markup.match(/<article class="employee-card">(?:(?!<\/article>)[\s\S])*?佐藤 拓也[\s\S]*?<\/article>/)?.[0] ?? ''
-    const salesCard = markup.match(/<article class="employee-card">(?:(?!<\/article>)[\s\S])*?高橋 玲奈[\s\S]*?<\/article>/)?.[0] ?? ''
+    const engineerCard = markup.match(/<article class="employee-card[^"]*">(?:(?!<\/article>)[\s\S])*?佐藤 拓也[\s\S]*?<\/article>/)?.[0] ?? ''
+    const salesCard = markup.match(/<article class="employee-card[^"]*">(?:(?!<\/article>)[\s\S])*?高橋 玲奈[\s\S]*?<\/article>/)?.[0] ?? ''
 
     // エンジニアはスキル研修、営業は商談研修。互いの研修は出ない
     expect(engineerCard).toContain('Web研修')
@@ -132,6 +133,42 @@ describe('画面の描画', () => {
   it('解雇ボタンに退職金が明示される', () => {
     expect(markup).toContain('解雇（退職金')
     expect(markup).toContain('退職金 ¥840,000')
+  })
+
+  it('配置できる待機中の社員だけ枠を変え、文字でも待機と分かる', () => {
+    // 初期状態はエンジニア6・PM2が待機、営業2は案件へ配置できないので対象外
+    expect(markup.match(/class="employee-card idle"/g)).toHaveLength(8)
+    expect(markup.match(/class="idle-badge">待機中/g)).toHaveLength(8)
+    // 営業は案件へ配置できないため、枠も「待機中」表記も対象外
+    const salesCard = markup.match(/<article class="employee-card[^"]*">(?:(?!<\/article>)[\s\S])*?高橋 玲奈[\s\S]*?<\/article>/)?.[0] ?? ''
+    // ツールチップの説明文にも「待機中」の語が入るため、表示要素そのものを見る
+    expect(salesCard).not.toMatch(/>待機中</)
+    expect(salesCard).not.toContain('idle-badge')
+    expect(salesCard).toContain('営業活動中')
+  })
+
+  it('営業の状態は営業活動が続いているかで切り替わる', () => {
+    // 第1週は猶予期間内なので稼働扱い
+    expect(markup).toContain('active-badge')
+    expect(markup).not.toContain('stale-badge')
+
+    // 営業活動をしないまま猶予（3週）を過ぎると、途切れたことを警告する
+    let state = createInitialState(1)
+    for (let i = 0; i < 4; i += 1) state = advanceWeek(state)
+    const stale = renderToStaticMarkup(<App initialGame={state} />)
+
+    expect(stale).toContain('stale-badge')
+    expect(stale).toContain('商談が途切れています')
+  })
+
+  it('案件へ配置した社員は待機の強調が外れる', () => {
+    const initial = createInitialState(1)
+    const started = acceptProject(initial, initial.offers[0].id)
+    const assigned = assignEmployee(started, started.projects[0].id, 'emp-001')
+    const playing = renderToStaticMarkup(<App initialGame={assigned} />)
+
+    expect(playing.match(/class="employee-card idle"/g)).toHaveLength(7)
+    expect(playing).toContain('assignment-badge')
   })
 
   it('待機中の社員には参画表示も配置解除ボタンも出ない', () => {
@@ -173,7 +210,8 @@ describe('画面の描画', () => {
     expect(markup).toContain('aria-label="案件候補（横スクロール）"')
     expect(markup).toContain('aria-label="進行中案件（横スクロール）"')
     expect(markup).toContain('aria-label="社員（横スクロール）"')
-    expect(markup.match(/class="scroll-nav"/g)).toHaveLength(3)
+    expect(markup).toContain('aria-label="採用候補（横スクロール）"')
+    expect(markup.match(/class="scroll-nav"/g)).toHaveLength(4)
     expect(markup).toContain('aria-label="右へスクロール"')
     // 件数を見出しに出して、画面外に続きがあると分かるようにする
     expect(markup).toContain('5件 ・ 営業 2人')
@@ -209,6 +247,56 @@ describe('画面の描画', () => {
     // disabled ボタンの title は Chrome/Safari で表示されないため、本文にも出す
     expect(markup).toContain('office-blockers')
     expect(markup).toMatch(/未達：社員 10\/12人/)
+  })
+
+  it('残債があるときだけ上部バーに残債を出す', () => {
+    expect(markup).not.toContain('debt-badge')
+
+    const base = createInitialState(1)
+    const borrowed = borrowMoney({ ...base, companyLevel: 2 }, 3_000_000)
+    const withDebt = renderToStaticMarkup(<App initialGame={borrowed} />)
+
+    expect(withDebt).toContain('debt-badge')
+    expect(withDebt).toContain('残債 ¥3,000,000')
+    // 返済予定額をツールチップに出す
+    expect(withDebt).toContain('次の月末に')
+  })
+
+  it('融資ボタンは上部バーにあり、既定では閉じている', () => {
+    const turnBar = markup.slice(markup.indexOf('class="turn-bar"'), markup.indexOf('class="game-grid"'))
+
+    expect(turnBar).toContain('融資')
+    expect(markup).not.toContain('loan-modal')
+  })
+
+  it('入金待ちがあるときだけ上部バーに出す', () => {
+    expect(markup).not.toContain('receivable-badge')
+
+    const waiting = renderToStaticMarkup(<App initialGame={{
+      ...createInitialState(1),
+      receivables: [{ dueWeek: 24, amount: 1_800_000, label: '入金の遅延' }],
+    }} />)
+
+    expect(waiting).toContain('receivable-badge')
+    expect(waiting).toContain('入金待ち ¥1,800,000')
+    expect(waiting).toContain('第24週')
+  })
+
+  it('専門職の研修ボタンが上限115で表示される', () => {
+    // 上限を100で決め打ちすると「111→100」と、下がるように見えてしまう
+    const base = createInitialState(1)
+    const ready = {
+      ...base,
+      employees: base.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, level: 4, skills: { ...employee.skills, web: 96 } }
+        : employee),
+    }
+    const promoted = promoteEmployee(ready, 'emp-001', 'web')
+    const specialist = renderToStaticMarkup(<App initialGame={promoted} />)
+
+    // 昇格で 96 + 15 = 111。Web研修（+12）は上限115で頭打ち
+    expect(specialist).toContain('111→115')
+    expect(specialist).not.toContain('111→100')
   })
 
   it('継続中はリザルト画面を出さない', () => {
