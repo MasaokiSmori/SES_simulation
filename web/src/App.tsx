@@ -1247,11 +1247,11 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                       {maxed ? '経験値 上限' : `経験値 ${Math.round(employee.experience)}/${nextLevelAt}`} ・{' '}
                       <span
                         className={employee.fatigue > FATIGUE_PENALTY_FROM ? 'metric-warn' : undefined}
-                        title={`疲労 ${employee.fatigue}。${FATIGUE_PENALTY_FROM}を超えると進捗が落ちます（100で ×0.70）。`
+                        title={`疲労 ${Math.round(employee.fatigue)}。${FATIGUE_PENALTY_FROM}を超えると進捗が落ちます（100で ×0.70）。`
                           + `\n待機中・研修中・休暇中は毎週 -${WEEKLY_FATIGUE_RECOVERY}、残業なしで稼働中も回復します。`
                           + `\n「休暇を付与」なら1週で -${WEEKLY_FATIGUE_RECOVERY + TRAINING_PROGRAMS.vacation.fatigueRelief}。`}
                       >
-                        疲労 {employee.fatigue}
+                        疲労 {Math.round(employee.fatigue)}
                       </span> ・ 満足 {Math.round(employee.satisfaction)} ・{' '}
                       {employee.training
                         ? `研修中（残り${employee.training.remainingWeeks}週）`
@@ -1300,7 +1300,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
 
                     {atRiskOfLeaving && (
                       <p className="quit-warning">
-                        退職の兆候があります（満足 {Math.round(employee.satisfaction)}・疲労 {employee.fatigue}）。
+                        退職の兆候があります（満足 {Math.round(employee.satisfaction)}・疲労 {Math.round(employee.fatigue)}）。
                         残業を止めるか、研修や案件配置で報いてください。
                       </p>
                     )}
@@ -1345,7 +1345,7 @@ function App({ initialGame }: { initialGame?: GameState } = {}) {
                           // 何度でも受けられるので、今回どこまで伸びるかをボタンに出す
                           const totalRelief = WEEKLY_FATIGUE_RECOVERY + definition.fatigueRelief
                           const gain = definition.fatigueRelief > 0
-                            ? `疲労 ${employee.fatigue}→${Math.max(0, employee.fatigue - totalRelief)}`
+                            ? `疲労 ${Math.round(employee.fatigue)}→${Math.max(0, Math.round(employee.fatigue) - totalRelief)}`
                             : definition.skill
                               // 上限を100で決め打ちすると、専門職（上限115）が「111→100」と
                               // 下がるように見える。実際の伸びは skillCeiling が決める

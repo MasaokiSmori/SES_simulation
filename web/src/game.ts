@@ -198,6 +198,16 @@ export const OVERTIME_POLICY_EFFECTS: Record<OvertimePolicy, PolicyEffect> = {
 /** この値を超えた分だけ、疲労が進捗へペナルティとして効く。 */
 export const FATIGUE_PENALTY_FROM = 70
 
+/**
+ * 疲労は整数で持つ。PM の軽減（レベル×0.6）などで小数になり、
+ * 画面に 86.40000000000002 と出ていた。
+ *
+ * 満足度（目標値との差×0.08）やスキル（週0.8）は、同じことをすると
+ * 変化量が1を下回って進まなくなる／加速するため、状態は小数のまま表示側で丸める。
+ * 疲労は週の増減が必ず1以上あるので、状態ごと整数にしても進行が止まらない。
+ */
+export const clampFatigue = (value: number): number => clamp(Math.round(value), 0, 100)
+
 export const fatigueModifier = (fatigue: number): number =>
   fatigue <= FATIGUE_PENALTY_FROM ? 1 : 1 - (fatigue - FATIGUE_PENALTY_FROM) / 100
 
@@ -1228,7 +1238,7 @@ export const searchProjects = (state: GameState): GameState => {
     rng: generated.rng,
     // 営業は案件へ配置できないため、営業活動そのものを成長機会にする
     employees: state.employees.map((employee) => employee.role === 'sales'
-      ? applyExperience({ ...employee, fatigue: clamp(employee.fatigue + salesFatigue, 0, 100) }, EXPERIENCE_PER_SALES_ACTIVITY)
+      ? applyExperience({ ...employee, fatigue: clampFatigue(employee.fatigue + salesFatigue) }, EXPERIENCE_PER_SALES_ACTIVITY)
       : employee),
     lastSalesWeek: state.week,
     marketBatch: state.marketBatch + 1,
@@ -1474,11 +1484,11 @@ const applyEventEffect = (state: GameState, pending: PendingEvent, effect: Event
     case 'projectDeadline':
       return onProject((project) => ({ ...project, remainingWeeks: project.remainingWeeks + value }))
     case 'teamFatigue':
-      return onTeam((employee) => ({ ...employee, fatigue: clamp(employee.fatigue + value, 0, 100) }))
+      return onTeam((employee) => ({ ...employee, fatigue: clampFatigue(employee.fatigue + value) }))
     case 'teamSatisfaction':
       return onTeam((employee) => ({ ...employee, satisfaction: clamp(employee.satisfaction + value, 0, 100) }))
     case 'employeeFatigue':
-      return onEmployee((employee) => ({ ...employee, fatigue: clamp(employee.fatigue + value, 0, 100) }))
+      return onEmployee((employee) => ({ ...employee, fatigue: clampFatigue(employee.fatigue + value) }))
     case 'employeeSatisfaction':
       return onEmployee((employee) => ({ ...employee, satisfaction: clamp(employee.satisfaction + value, 0, 100) }))
     case 'employeeSalary':
@@ -1486,7 +1496,7 @@ const applyEventEffect = (state: GameState, pending: PendingEvent, effect: Event
     case 'employeeExperience':
       return onEmployee((employee) => applyExperience(employee, value))
     case 'allFatigue':
-      return onEveryone((employee) => ({ ...employee, fatigue: clamp(employee.fatigue + value, 0, 100) }))
+      return onEveryone((employee) => ({ ...employee, fatigue: clampFatigue(employee.fatigue + value) }))
     case 'allSatisfaction':
       return onEveryone((employee) => ({ ...employee, satisfaction: clamp(employee.satisfaction + value, 0, 100) }))
     case 'allSalary':
@@ -1815,13 +1825,13 @@ export const advanceWeek = (state: GameState): GameState => {
         // 実務によるスキル成長はエンジニアだけが得る
         skills: workedProject && employee.role === 'engineer' ? applyOnTheJobSkillGrowth(employee, workedProject) : employee.skills,
         assignedProjectId: released ? null : employee.assignedProjectId,
-        fatigue: clamp(employee.fatigue + workedFatigue, 0, 100),
+        fatigue: clampFatigue(employee.fatigue + workedFatigue),
       }, target, outcome, 0)
     }
 
     if (employee.training) {
       const remainingWeeks = employee.training.remainingWeeks - 1
-      const restedFatigue = clamp(employee.fatigue - WEEKLY_FATIGUE_RECOVERY, 0, 100)
+      const restedFatigue = clampFatigue(employee.fatigue - WEEKLY_FATIGUE_RECOVERY)
       if (remainingWeeks > 0) {
         // 研修中は「干されている」扱いにしない
         return withSatisfaction({ ...employee, fatigue: restedFatigue, training: { ...employee.training, remainingWeeks } }, SATISFACTION_EFFECTS.trainingTarget, 0, 0)
@@ -1839,7 +1849,7 @@ export const advanceWeek = (state: GameState): GameState => {
       return withSatisfaction({
         ...completed,
         skills,
-        fatigue: clamp(restedFatigue - definition.fatigueRelief, 0, 100),
+        fatigue: clampFatigue(restedFatigue - definition.fatigueRelief),
         training: null,
       },
       isVacation ? SATISFACTION_EFFECTS.vacationTarget : SATISFACTION_EFFECTS.trainingTarget,
@@ -1852,7 +1862,7 @@ export const advanceWeek = (state: GameState): GameState => {
     if (employee.internalWork === 'refactoring') {
       return withSatisfaction({
         ...applyExperience(employee, EXPERIENCE_PER_REFACTORING_WEEK),
-        fatigue: clamp(employee.fatigue - 3, 0, 100),
+        fatigue: clampFatigue(employee.fatigue - 3),
       }, SATISFACTION_EFFECTS.targets.none, 0, 0)
     }
 
@@ -1866,7 +1876,7 @@ export const advanceWeek = (state: GameState): GameState => {
     return withSatisfaction({
       ...employee,
       assignedProjectId: released ? null : employee.assignedProjectId,
-      fatigue: clamp(employee.fatigue - WEEKLY_FATIGUE_RECOVERY, 0, 100),
+      fatigue: clampFatigue(employee.fatigue - WEEKLY_FATIGUE_RECOVERY),
     }, salesRecentlyWorked ? SATISFACTION_EFFECTS.targets.none : SATISFACTION_EFFECTS.idleTarget, 0, idleWeeks)
   })
 

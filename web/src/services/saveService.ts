@@ -11,7 +11,7 @@ import { findEvent } from '../data/events'
  * - ロード時に JSON構文・スキーマ・値域・参照ID を検証し、破損セーブは削除せず理由を返す
  */
 
-export const SAVE_SCHEMA_VERSION = 11
+export const SAVE_SCHEMA_VERSION = 12
 /** スロット0はオートセーブ専用。1以降が手動スロット。 */
 export const AUTOSAVE_SLOT = 0
 export const MANUAL_SLOTS = [1, 2, 3] as const
@@ -65,6 +65,14 @@ const storage = (): Storage | null => {
  * 新しいバージョンを足すときは、ここに `1: (save) => ...` の形で追加する。
  */
 const migrations: Record<number, (save: SaveGame) => SaveGame> = {
+  // v11 → v12: 疲労を整数で持つようにした。旧セーブの小数を丸める
+  11: (save) => ({
+    ...save,
+    state: {
+      ...save.state,
+      employees: save.state.employees.map((employee) => ({ ...employee, fatigue: Math.round(employee.fatigue) })),
+    },
+  }),
   // v10 → v11: 社内改善（リファクタリング）を追加した。旧セーブは全員が未従事
   10: (save) => ({
     ...save,

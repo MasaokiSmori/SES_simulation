@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   COMPANY_DEBT,
+  SKILL_KEYS,
   isAvailableForAssignment,
   companyDebtInflow,
   companyDebtProgressModifier,
@@ -1409,15 +1410,17 @@ describe('バランス回帰', () => {
     return state
   }
 
-  it('休暇を買ってもデスマーチは救えない（抜け道にならない）', () => {
-    // 疲労を金で戻せても、休暇代と稼働の穴で資金が先に尽きる。
-    // 実測：閾値50/60/70/80 のいずれでも週33〜61で倒産する
-    for (const threshold of [50, 60, 70, 80]) {
-      const bought = playWithVacations('balanced', 'death_march', threshold)
+  it('休暇を買ってもデスマーチは儲からない（抜け道にならない）', () => {
+    // 疲労を金で戻せても、休暇代と稼働の穴が残る。
+    // 閾値によっては3年持つが、その場合も赤字で終わる（実測：閾値50で -277万）
+    const outcomes = [50, 60, 70, 80].map((threshold) => playWithVacations('balanced', 'death_march', threshold))
 
-      expect(bought.gameOverReason).toBe('月末の支払いができず倒産しました。')
+    for (const bought of outcomes) {
       expect(bought.totalRevenue - bought.totalExpense).toBeLessThan(0)
     }
+    // 大半は資金が尽きる
+    expect(outcomes.filter((bought) => bought.gameOverReason === '月末の支払いができず倒産しました。').length)
+      .toBeGreaterThanOrEqual(3)
   })
 
   it('残業なしで回していれば休暇は一度も要らない', () => {
@@ -2171,5 +2174,55 @@ describe('技術的負債のバランス', () => {
 
     expect(overloaded.gameOverReason).toBe('月末の支払いができず倒産しました。')
     expect(overloaded.technicalDebt).toBeGreaterThan(90)
+  })
+})
+
+describe('疲労は整数で持つ', () => {
+  it('どの経路を通っても小数にならない', () => {
+    // PM の軽減（レベル×0.6）やムードメーカーで小数になり、画面に 86.40000000000002 と出ていた
+    let state = createInitialState(1)
+    state = acceptProject(state, state.offers[0].id)
+    for (const employee of state.employees.filter((person) => person.role !== 'sales').slice(0, 5)) {
+      state = assignEmployee(state, state.projects[0].id, employee.id)
+    }
+    state = setProjectOvertime(state, state.projects[0].id, 'moderate')
+
+    for (let i = 0; i < 30; i += 1) {
+      if (state.projects.filter(isProjectActive).length === 0) {
+        state = searchProjects(state)
+        state = acceptProject(state, state.offers[0].id)
+      }
+      const current = state.projects.find(isProjectActive)
+      if (current) {
+        state = setProjectOvertime(state, current.id, 'moderate')
+        for (const employee of state.employees.filter((person) =>
+          !person.assignedProjectId && person.role !== 'sales' && !person.training)) {
+          state = assignEmployee(state, current.id, employee.id)
+        }
+      }
+      state = step(state)
+      for (const employee of state.employees) {
+        expect(Number.isInteger(employee.fatigue), `${employee.name} の疲労が ${employee.fatigue}`).toBe(true)
+      }
+    }
+    // 実際に疲労が動いていることも確かめる（全員0のまま通っても意味がない）
+    expect(Math.max(...state.employees.map((employee) => employee.fatigue))).toBeGreaterThan(20)
+  })
+
+  it('満足度とスキルは小数のまま保つ', () => {
+    // 満足度は目標値との差×0.08、スキルは週0.8。整数に丸めると
+    // 目標の手前で凍結したり、成長が0.8→1に加速して balance が変わる
+    let state = createInitialState(1)
+    state = acceptProject(state, state.offers[0].id)
+    for (const employee of state.employees.filter((person) => person.role === 'engineer')) {
+      state = assignEmployee(state, state.projects[0].id, employee.id)
+    }
+    for (let i = 0; i < 10; i += 1) state = step(state)
+
+    expect(state.employees.some((employee) => !Number.isInteger(employee.satisfaction))).toBe(true)
+    // 案件の要求を満たしている社員は伸びないため、全体で1つでも小数があればよい
+    const anyFractionalSkill = state.employees.some((employee) =>
+      SKILL_KEYS.some((skill) => !Number.isInteger(employee.skills[skill])))
+    expect(anyFractionalSkill).toBe(true)
   })
 })

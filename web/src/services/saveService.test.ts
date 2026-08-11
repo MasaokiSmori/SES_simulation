@@ -482,3 +482,24 @@ describe('社内改善の永続化', () => {
     expect(loaded.reason).toContain('兼務')
   })
 })
+
+describe('疲労の整数化', () => {
+  it('旧スキーマ(v11)の小数の疲労を丸めて移行できる', () => {
+    const state = playedState()
+    const legacy = {
+      ...state,
+      employees: state.employees.map((employee) => employee.id === 'emp-001'
+        ? { ...employee, fatigue: 86.40000000000002 }
+        : employee),
+    }
+    localStorage.setItem(storageKey(1), JSON.stringify({
+      schemaVersion: 11, createdAt: '', savedAt: '', week: state.week, state: legacy,
+    }))
+
+    const loaded = loadGame(1)
+
+    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.state.employees.find((employee) => employee.id === 'emp-001')?.fatigue).toBe(86)
+    expect(loaded.state.employees.every((employee) => Number.isInteger(employee.fatigue))).toBe(true)
+  })
+})
