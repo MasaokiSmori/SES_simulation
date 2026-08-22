@@ -24,7 +24,7 @@ React + TypeScript + Vite によるローカル完結Webアプリです。機能
 ## 開発起動
 
 ```bash
-cd /home/masaokimori/games_dir/SES_simulation/web
+cd games_dir/SES_simulation/web
 npm run dev
 ```
 
