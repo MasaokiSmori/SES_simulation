@@ -109,8 +109,8 @@
     "text": "{employee} の様子がおかしいと、周囲から報告がありました。",
     "conditions": { "minWeek": 10, "requiresEmployeeFatigueOver": 65 },
     "choices": [
-      { "label": "1週間の休暇を出す", "detail": "戦力は減るが、回復させる",
-        "effects": [{ "type": "employeeFatigue", "value": -45 }, { "type": "employeeSatisfaction", "value": 14 }] },
+      { "label": "数日の休みを取らせる", "detail": "その場しのぎ。「休暇を付与」ほどは戻らない",
+        "effects": [{ "type": "employeeFatigue", "value": -25 }, { "type": "employeeSatisfaction", "value": 14 }] },
       { "label": "面談して負荷を調整する", "detail": "手軽だが効き目は限定的",
         "effects": [{ "type": "employeeFatigue", "value": -15 }, { "type": "employeeSatisfaction", "value": 6 }] },
       { "label": "繁忙期を乗り切ってもらう", "detail": "今は動かせない",

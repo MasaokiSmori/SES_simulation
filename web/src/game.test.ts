@@ -2226,3 +2226,34 @@ describe('疲労は整数で持つ', () => {
     expect(anyFractionalSkill).toBe(true)
   })
 })
+
+describe('無料の回復と有料の休暇', () => {
+  it('イベントで無料に回復できる量は、有料の休暇より小さい', () => {
+    // データ側を触ったときに、有料の手段が無意味にならないよう固定する
+    const paid = WEEKLY_FATIGUE_RECOVERY + TRAINING_PROGRAMS.vacation.fatigueRelief
+    const freeRecovery = (eventId: string) => {
+      const event = findEvent(eventId)
+      if (!event) throw new Error(`${eventId} が見つかりません`)
+      return Math.max(...event.choices.map((choice) => Math.max(
+        0,
+        ...choice.effects
+          .filter((effect) => effect.type === 'employeeFatigue' || effect.type === 'teamFatigue' || effect.type === 'allFatigue')
+          .map((effect) => -effect.value),
+      )))
+    }
+
+    expect(freeRecovery('burnout_risk')).toBeLessThan(paid)
+  })
+
+  it('どのイベントも、有料の休暇を超える疲労回復を配らない', () => {
+    const paid = WEEKLY_FATIGUE_RECOVERY + TRAINING_PROGRAMS.vacation.fatigueRelief
+    for (const event of gameEvents) {
+      for (const choice of event.choices) {
+        for (const effect of choice.effects) {
+          if (!['employeeFatigue', 'teamFatigue', 'allFatigue'].includes(effect.type)) continue
+          expect(-effect.value, `${event.id} / ${choice.label}`).toBeLessThan(paid)
+        }
+      }
+    }
+  })
+})
